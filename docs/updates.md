@@ -57,6 +57,11 @@ version, app and target, and an older version than the running one is never
 offered. `mygo build` then makes the delta updates of the new version from the
 versions of both feeds.
 
+Going back to the latest release does not downgrade: when the running
+version is newer than the latest release's, `Check` returns nil, as it does
+for an app that is up to date, so do not read nil as "now on the stable
+feed". The app stays on its version until the latest release catches up.
+
 For your own server or an
 [S3 bucket](#publishing-to-s3), set `url` instead, an HTTPS URL of a
 directory:

@@ -169,7 +169,13 @@ func (u *UpdaterModule) Check(ctx context.Context) (*Update, error) {
 	if !u.Enabled() {
 		return nil, ErrUpdatesDisabled
 	}
-	return checkUpdate(ctx, u.Feed(), packageUpdateKey, App.Version())
+	return u.check(ctx, packageUpdateKey, App.Version())
+}
+
+// check reads the feed the module follows now: the one SetFeed set, or the
+// one built in.
+func (u *UpdaterModule) check(ctx context.Context, key, current string) (*Update, error) {
+	return checkUpdate(ctx, u.Feed(), key, current)
 }
 
 func checkUpdate(ctx context.Context, feed, key, current string) (*Update, error) {
