@@ -73,6 +73,26 @@ func TestUpdatesConfig(t *testing.T) {
 	if _, err := load(`{"publicKey": "` + key + `", "url": "https://dl.example.com/my-app", "s3": {"bucket": "downloads", "prefix": "my-app", "endpoint": "https://acc.r2.cloudflarestorage.com"}}`); err != nil {
 		t.Error(err)
 	}
+	// A preview channel keeps its manifests in the release of a fixed tag.
+	c, err = load(`{"publicKey": "` + key + `", "github": "me/my-app", "previewTag": "preview"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := c.previewFeed("darwin-arm64"); got != "https://github.com/me/my-app/releases/download/preview/update-darwin-arm64.json" {
+		t.Errorf("preview feed = %s", got)
+	}
+	if c, _ := load(`{"publicKey": "` + key + `", "github": "me/my-app"}`); c.previewFeed("darwin-arm64") != "" {
+		t.Errorf("preview feed without a tag = %s", c.previewFeed("darwin-arm64"))
+	}
+	for _, bad := range []string{
+		`{"publicKey": "` + key + `", "url": "https://dl.example.com", "previewTag": "preview"}`,
+		`{"publicKey": "` + key + `", "github": "me/my-app", "previewTag": "v1.0.0"}`,
+		`{"publicKey": "` + key + `", "github": "me/my-app", "previewTag": "a/b"}`,
+	} {
+		if _, err := load(bad); err == nil {
+			t.Errorf("accepted updates %s", bad)
+		}
+	}
 	for _, bad := range []string{
 		`{"github": "me/my-app"}`,
 		`{"publicKey": "nope", "github": "me/my-app"}`,
@@ -520,5 +540,49 @@ func TestUpdateFlagsCarryApp(t *testing.T) {
 	}
 	if d := time.Unix(until, 0).Sub(before); d < unboundWindow-time.Minute || d > unboundWindow+time.Minute {
 		t.Errorf("unbound signatures are accepted for %v, want %v", d, unboundWindow)
+	}
+}
+
+// TestDeltaBases picks the versions that deltas are made from: what each
+// published manifest offers, the latest release's first, then the versions
+// they list as previous, newest first.
+func TestDeltaBases(t *testing.T) {
+	manifest := func(version string, previous ...string) *update.Manifest {
+		m := &update.Manifest{Version: version, URL: "https://example.com/" + version}
+		for _, v := range previous {
+			m.Previous = append(m.Previous, update.Archive{Version: v})
+		}
+		return m
+	}
+	versions := func(bases []update.Archive) []string {
+		var out []string
+		for _, b := range bases {
+			out = append(out, b.Version)
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		name      string
+		published []*update.Manifest
+		want      []string
+	}{
+		{"nothing is published", nil, nil},
+		{"one feed keeps its order", []*update.Manifest{manifest("1.1.0", "1.0.0", "0.9.0")}, []string{"1.1.0", "1.0.0", "0.9.0"}},
+		{"newer than the new version cannot be a base", []*update.Manifest{manifest("2.0.0", "1.1.0")}, []string{"1.1.0"}},
+		{
+			"the stable and the preview version come first",
+			[]*update.Manifest{manifest("1.0.0", "0.9.0"), manifest("1.1.5", "1.1.4", "1.1.3")},
+			[]string{"1.0.0", "1.1.5", "1.1.4", "1.1.3", "0.9.0"},
+		},
+		{
+			"a version of both feeds is one base",
+			[]*update.Manifest{manifest("1.1.0", "1.0.0"), manifest("1.1.0", "1.0.0", "0.9.0")},
+			[]string{"1.1.0", "1.0.0", "0.9.0"},
+		},
+		{"only the preview is published", []*update.Manifest{manifest("1.1.3", "1.1.2")}, []string{"1.1.3", "1.1.2"}},
+	} {
+		if got := versions(deltaBases(tc.published, "1.2.0")); !slices.Equal(got, tc.want) {
+			t.Errorf("%s: bases %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }

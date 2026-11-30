@@ -54,6 +54,13 @@ type Updates struct {
 	// Deltas is how many earlier versions get a delta update: a smaller
 	// download holding only what changed (default 3, 0 for none).
 	Deltas *int `json:"deltas"`
+	// PreviewTag is the tag of a release in GitHub that keeps the manifests
+	// of a second channel of the app, one that gets versions before the
+	// latest release does (Updater.ReleaseFeed). Delta updates are then
+	// also made from the version it publishes and the versions it lists as
+	// previous, which the users of that channel run, besides those of the
+	// latest release.
+	PreviewTag string `json:"previewTag"`
 	// UnboundSignatures makes the app accept updates whose signature covers
 	// no version, as `mygo build` made before it signed versions, for 90
 	// days after it was built: anyone who serves the manifest can publish an
@@ -116,6 +123,15 @@ func (u *Updates) validate() error {
 	if u.TagPrefix == "" {
 		u.TagPrefix = "v"
 	}
+	switch {
+	case u.PreviewTag == "":
+	case u.GitHub == "":
+		return errors.New("updates.previewTag needs github: it is the tag of a release there")
+	case strings.ContainsAny(u.PreviewTag, "/?# "):
+		return fmt.Errorf("updates.previewTag %q is not a release tag", u.PreviewTag)
+	case strings.HasPrefix(u.PreviewTag, u.TagPrefix):
+		return fmt.Errorf("updates.previewTag %q starts with the tagPrefix %q of the releases of versions", u.PreviewTag, u.TagPrefix)
+	}
 	return nil
 }
 
@@ -140,6 +156,16 @@ func (c *Config) updateFile(name string, latest bool) string {
 		return "https://github.com/" + u.GitHub + "/releases/latest/download/" + url.PathEscape(name)
 	}
 	return "https://github.com/" + u.GitHub + "/releases/download/" + url.PathEscape(u.TagPrefix+c.Version) + "/" + url.PathEscape(name)
+}
+
+// previewFeed returns the URL of the manifest of target in the release tagged
+// previewTag, or "" without one.
+func (c *Config) previewFeed(target string) string {
+	u := c.Updates
+	if u.PreviewTag == "" {
+		return ""
+	}
+	return "https://github.com/" + u.GitHub + "/releases/download/" + url.PathEscape(u.PreviewTag) + "/" + url.PathEscape(update.ManifestName(target))
 }
 
 // updateFlags are the -ldflags that point the build for target at its
@@ -316,23 +342,25 @@ func signFile(key ed25519.PrivateKey, kind, app, target, version, from string, d
 // deltas from, and returns the files written. Deltas only save downloads,
 // so a version without one is skipped with a message.
 func writeDeltas(c *Config, key ed25519.PrivateKey, stage, target string, entries []string, m *update.Manifest, n int) ([]string, error) {
-	published, err := fetchManifest(c.updateFeed(target))
-	if err != nil {
-		if errors.Is(err, errNotPublished) {
-			logf("No delta updates for %s: no version is published yet", target)
-		} else {
-			warnf("No delta updates for %s: %v", target, err)
-		}
-		return nil, nil
+	feeds := []string{c.updateFeed(target)}
+	if f := c.previewFeed(target); f != "" {
+		feeds = append(feeds, f)
 	}
-	var bases []update.Archive
-	for _, a := range append([]update.Archive{{Version: published.Version, URL: published.URL, Size: published.Size, Signature: published.Signature}}, published.Previous...) {
-		if update.Compare(a.Version, c.Version) < 0 && !slices.ContainsFunc(bases, func(b update.Archive) bool { return b.Version == a.Version }) {
-			bases = append(bases, a)
+	var published []*update.Manifest
+	for _, feed := range feeds {
+		pm, err := fetchManifest(feed)
+		switch {
+		case errors.Is(err, errNotPublished):
+			logf("No delta updates from %s for %s: no version is published there yet", feed, target)
+		case err != nil:
+			warnf("No delta updates from %s for %s: %v", feed, target, err)
+		default:
+			published = append(published, pm)
 		}
 	}
+	bases := deltaBases(published, c.Version)
 	if len(bases) == 0 {
-		logf("No delta updates for %s: the published version is %s", target, published.Version)
+		logf("No delta updates for %s: no version before %s is published", target, c.Version)
 		return nil, nil
 	}
 	bases = bases[:min(len(bases), n)]
@@ -368,6 +396,34 @@ func writeDeltas(c *Config, key ed25519.PrivateKey, stage, target string, entrie
 		logf("Made the delta update from %s for %s: %s, instead of %s", base.Version, target, formatSize(d.Size), formatSize(m.Size))
 	}
 	return files, nil
+}
+
+// deltaBases returns the versions before version that delta updates are made
+// from, the ones that users run: first the version each published manifest
+// offers, in the order of the manifests, which puts those of the latest
+// release, whose users are the most, before those of a preview channel, then
+// the versions they list as previous, newest first. A version listed twice
+// is returned once.
+func deltaBases(published []*update.Manifest, version string) []update.Archive {
+	var bases []update.Archive
+	add := func(a update.Archive) bool {
+		return update.Compare(a.Version, version) < 0 && !slices.ContainsFunc(bases, func(b update.Archive) bool { return b.Version == a.Version })
+	}
+	for _, m := range published {
+		if a := (update.Archive{Version: m.Version, URL: m.URL, Size: m.Size, Signature: m.Signature}); add(a) {
+			bases = append(bases, a)
+		}
+	}
+	var previous []update.Archive
+	for _, m := range published {
+		for _, a := range m.Previous {
+			if add(a) && !slices.ContainsFunc(previous, func(b update.Archive) bool { return b.Version == a.Version }) {
+				previous = append(previous, a)
+			}
+		}
+	}
+	slices.SortStableFunc(previous, func(a, b update.Archive) int { return update.Compare(b.Version, a.Version) })
+	return append(bases, previous...)
 }
 
 // writeDelta downloads the archive of base into work, checks that it is

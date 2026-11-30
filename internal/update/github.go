@@ -119,3 +119,26 @@ func getReleases(ctx context.Context, get Getter, u string) ([]release, error) {
 	}
 	return releases, nil
 }
+
+// ReleaseFeed returns the feed of the manifest that feed names, a manifest
+// of the latest release of a GitHub repository
+//
+//	https://github.com/<owner>/<repo>/releases/latest/download/<name>
+//
+// in the release tagged tag instead:
+//
+//	https://github.com/<owner>/<repo>/releases/download/<tag>/<name>
+//
+// A release that is a prerelease is never the latest, so that its tag keeps
+// the manifests of a channel that the latest release's users never see.
+func ReleaseFeed(feed, tag string) (string, error) {
+	rest, ok := strings.CutPrefix(feed, "https://github.com/")
+	parts := strings.SplitN(rest, "/", 6)
+	if !ok || len(parts) != 6 || parts[2] != "releases" || parts[3] != "latest" || parts[4] != "download" {
+		return "", fmt.Errorf("%s is not the feed of the latest release of a GitHub repository", feed)
+	}
+	if tag == "" || strings.ContainsAny(tag, "/?#") {
+		return "", fmt.Errorf("%q is not a release tag", tag)
+	}
+	return "https://github.com/" + parts[0] + "/" + parts[1] + "/releases/download/" + url.PathEscape(tag) + "/" + parts[5], nil
+}

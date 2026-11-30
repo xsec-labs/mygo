@@ -479,3 +479,73 @@ func TestUpdaterWaitsForOpenFiles(t *testing.T) {
 		t.Errorf("after the update main = %q", b)
 	}
 }
+
+// TestUpdaterSetFeed chooses the feed that Check asks for the manifest.
+func TestUpdaterSetFeed(t *testing.T) {
+	built := packageUpdateFeed
+	packageUpdateFeed = "https://github.com/me/my-app/releases/latest/download/update-linux-amd64.json"
+	t.Cleanup(func() {
+		packageUpdateFeed = built
+		Updater.SetFeed("")
+	})
+	if got := Updater.Feed(); got != packageUpdateFeed {
+		t.Errorf("Feed = %q", got)
+	}
+	preview, err := Updater.ReleaseFeed("preview")
+	if err != nil || preview != "https://github.com/me/my-app/releases/download/preview/update-linux-amd64.json" {
+		t.Fatalf("ReleaseFeed = %q, %v", preview, err)
+	}
+	if err := Updater.SetFeed(preview); err != nil || Updater.Feed() != preview {
+		t.Errorf("SetFeed = %v, Feed = %q", err, Updater.Feed())
+	}
+	for _, bad := range []string{"http://example.com/update.json", "file:///etc/passwd", "update.json", "https://"} {
+		if err := Updater.SetFeed(bad); err == nil {
+			t.Errorf("SetFeed(%q) was accepted", bad)
+		}
+		if Updater.Feed() != preview {
+			t.Errorf("SetFeed(%q) changed the feed to %q", bad, Updater.Feed())
+		}
+	}
+	if err := Updater.SetFeed("http://127.0.0.1:8080/update.json"); err != nil {
+		t.Errorf("SetFeed on the loopback interface: %v", err)
+	}
+	if err := Updater.SetFeed(""); err != nil || Updater.Feed() != packageUpdateFeed {
+		t.Errorf("SetFeed(\"\") = %v, Feed = %q", err, Updater.Feed())
+	}
+}
+
+// Check reads the manifest from the feed SetFeed set, not the built-in one.
+func TestUpdaterCheckFollowsFeed(t *testing.T) {
+	ctx := context.Background()
+	srv, key, _, _ := updateServer(t, "1.2.0", "v2", "")
+	built := packageUpdateFeed
+	packageUpdateFeed = "https://github.com/me/my-app/releases/latest/download/update-linux-amd64.json"
+	t.Cleanup(func() {
+		packageUpdateFeed = built
+		Updater.SetFeed("")
+	})
+
+	if err := Updater.SetFeed(srv.URL + "/update.json"); err != nil {
+		t.Fatal(err)
+	}
+	up, err := Updater.check(ctx, key, "1.1.9")
+	if err != nil || up == nil || up.Version != "1.2.0" {
+		t.Fatalf("check through the override feed = %+v, %v", up, err)
+	}
+	// The newer version is not offered back as an older one: switching to a
+	// feed that is behind the running version offers nothing.
+	if up, err := Updater.check(ctx, key, "1.3.0"); up != nil || err != nil {
+		t.Errorf("check from a newer version = %+v, %v", up, err)
+	}
+	// With the override gone the built-in feed is read again (it is not the
+	// test server, and nothing listens there: the check fails or finds nothing,
+	// but never answers with the override's version).
+	if err := Updater.SetFeed(""); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	cancel()
+	if up, _ := Updater.check(ctx, key, "1.1.9"); up != nil {
+		t.Errorf("after SetFeed(\"\") check still offered %+v", up)
+	}
+}

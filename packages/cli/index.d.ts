@@ -149,6 +149,14 @@ export interface UpdatesConfig {
    * reading the latest release.
    */
   tagPrefix?: string;
+  /**
+   * The tag of a release, such as `preview`, whose manifests an app can read
+   * instead of the latest release's (`Updater.ReleaseFeed`). `mygo build` makes
+   * the delta updates of the version it builds from that release's version as
+   * well, so that apps on that feed have a delta too. Needs `github`, and
+   * must not start with `tagPrefix`.
+   */
+  previewTag?: string;
   /** Instead of `github`, the HTTPS URL of a directory holding the updates. */
   url?: string;
   /** The bucket that serves `url`, which `mygo build -upload` uploads to. */
