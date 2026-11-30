@@ -47,6 +47,16 @@ neither a draft nor a prerelease, through the GitHub API instead: one
 request a check, within the API's 60 requests an hour for each address.
 `mygo build` uses `GH_TOKEN` or `GITHUB_TOKEN` for it when there is one.
 
+An app can follow another feed than the latest release, such as a preview
+channel: publish the manifests of the versions for that channel in a release
+with a fixed tag, name it `previewTag`, and have the app call
+`mygo.Updater.SetFeed` with `mygo.Updater.ReleaseFeed(tag)` (`SetFeed("")`
+goes back to the latest release). Only where the manifests are read from
+changes: updates are still verified against the app's key and bound to the
+version, app and target, and an older version than the running one is never
+offered. `mygo build` then makes the delta updates of the new version from the
+versions of both feeds.
+
 For your own server or an
 [S3 bucket](#publishing-to-s3), set `url` instead, an HTTPS URL of a
 directory:

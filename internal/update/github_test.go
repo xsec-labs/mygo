@@ -67,3 +67,21 @@ func TestResolveFeed(t *testing.T) {
 		t.Error("a feed with {version} outside GitHub releases was resolved")
 	}
 }
+
+func TestReleaseFeed(t *testing.T) {
+	got, err := ReleaseFeed("https://github.com/me/my-app/releases/latest/download/update-darwin-arm64.json", "preview")
+	if err != nil || got != "https://github.com/me/my-app/releases/download/preview/update-darwin-arm64.json" {
+		t.Errorf("ReleaseFeed = %q, %v", got, err)
+	}
+	for _, bad := range [][2]string{
+		{"https://github.com/me/my-app/releases/download/desktop-v{version}/update-darwin-arm64.json", "preview"},
+		{"https://dl.example.com/my-app/update-darwin-arm64.json", "preview"},
+		{"https://github.com/me/my-app/releases/latest/download/update-darwin-arm64.json", ""},
+		{"https://github.com/me/my-app/releases/latest/download/update-darwin-arm64.json", "a/b"},
+		{"", "preview"},
+	} {
+		if got, err := ReleaseFeed(bad[0], bad[1]); err == nil {
+			t.Errorf("ReleaseFeed(%q, %q) = %q", bad[0], bad[1], got)
+		}
+	}
+}

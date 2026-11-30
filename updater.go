@@ -20,6 +20,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo/internal/update"
@@ -99,13 +100,76 @@ func (u *UpdaterModule) Enabled() bool {
 	return true
 }
 
+// feedOverride is the feed that SetFeed chose in place of the one the app
+// was built with.
+var (
+	feedMu       sync.Mutex
+	feedOverride string
+)
+
+// Feed returns the feed that Check asks for the manifest: the one that
+// SetFeed chose, else the one the app was built with. It is empty for apps
+// built without updates.
+func (u *UpdaterModule) Feed() string {
+	feedMu.Lock()
+	defer feedMu.Unlock()
+	if feedOverride != "" {
+		return feedOverride
+	}
+	return packageUpdateFeed
+}
+
+// SetFeed makes Check ask feed for the manifest in place of the feed the app
+// was built with, for apps with several channels of releases (see
+// ReleaseFeed); an empty feed goes back to the built-in one. It lasts until
+// the app quits, so an app that lets its users choose a channel calls it at
+// startup and when they choose.
+//
+// It changes where the manifest is fetched from and nothing else: what an
+// update installs is still signed with the app's key for its version, app
+// and target, and Check only offers versions newer than the running one, so
+// that a feed cannot downgrade the app or install what the key did not sign.
+// Feeds are HTTPS URLs, as the built-in one is.
+func (u *UpdaterModule) SetFeed(feed string) error {
+	if feed != "" {
+		if err := checkFeedURL(feed); err != nil {
+			return err
+		}
+	}
+	feedMu.Lock()
+	feedOverride = feed
+	feedMu.Unlock()
+	return nil
+}
+
+// checkFeedURL reports why feed cannot be a feed, as Check would find out.
+func checkFeedURL(feed string) error {
+	u, err := url.Parse(feed)
+	if err != nil {
+		return fmt.Errorf("mygo: update feed: %w", err)
+	}
+	if u.Scheme != "https" && !(u.Scheme == "http" && isLoopback(u.Hostname())) || u.Host == "" {
+		return fmt.Errorf("mygo: update feed %s: updates need HTTPS", feed)
+	}
+	return nil
+}
+
+// ReleaseFeed returns the feed of the manifest of this build's target in the
+// GitHub release tagged tag, such as the fixed "preview" release that an app
+// keeps the manifests of its preview channel in, for SetFeed. It needs an
+// app built with updates.github and the tag prefix "v", whose feed is the
+// manifest of the latest release.
+func (u *UpdaterModule) ReleaseFeed(tag string) (string, error) {
+	return update.ReleaseFeed(packageUpdateFeed, tag)
+}
+
 // Check asks the update feed for a version newer than the running one and
 // returns it, or nil when the app is up to date.
 func (u *UpdaterModule) Check(ctx context.Context) (*Update, error) {
 	if !u.Enabled() {
 		return nil, ErrUpdatesDisabled
 	}
-	return checkUpdate(ctx, packageUpdateFeed, packageUpdateKey, App.Version())
+	return checkUpdate(ctx, u.Feed(), packageUpdateKey, App.Version())
 }
 
 func checkUpdate(ctx context.Context, feed, key, current string) (*Update, error) {
