@@ -191,6 +191,9 @@ func (ds *Documents[T]) Open(path string) (*Document[T], error) {
 func (ds *Documents[T]) OpenDialog() ([]*Document[T], error) {
 	needsApp("Documents.OpenDialog")
 	paths, err := Dialog.Open(OpenDialogOptions{Parent: FocusedWindow(), Filters: ds.kind.filters(), Multiple: true})
+	if errors.Is(err, ErrCanceled) {
+		return nil, nil // canceled: nothing to open
+	}
 	if err != nil || len(paths) == 0 {
 		return nil, err
 	}

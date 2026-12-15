@@ -8,6 +8,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -24,11 +25,15 @@ type Native struct{}
 
 // OpenFiles lets the user pick files and returns their paths.
 func (Native) OpenFiles(ctx context.Context) ([]string, error) {
-	return mygo.Dialog.Open(mygo.OpenDialogOptions{
+	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 		Parent:   mygo.CallerWindow(ctx),
 		Title:    "Pick some files",
 		Multiple: true,
 	})
+	if errors.Is(err, mygo.ErrCanceled) {
+		return nil, nil
+	}
+	return paths, err
 }
 
 // Confirm asks a yes/no question.

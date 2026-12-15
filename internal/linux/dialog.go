@@ -84,12 +84,23 @@ func (d dialogs) ShowOpenDialog(parent platform.Window, o *platform.OpenDialogOp
 	fc := gtkFileChooserNativeNew(cs(title), parentWindow(parent), action, cs(accept), cs("_"+tx.Cancel))
 	gtkFileChooserSetSelectMultiple(fc, o.Multiple)
 	setupChooser(fc, o.DefaultPath, o.Filters, o.ShowHiddenFiles, false)
+	response := d.b.runDialog(fc, true)
 	var paths []string
-	if d.b.runDialog(fc, true) == gtkResponseAccept {
+	if response == gtkResponseAccept {
 		paths = slistStrings(gtkFileChooserGetFilenames(fc))
 	}
 	gObjectUnref(fc)
-	cb(paths, nil)
+	cb(openResult(response, paths))
+}
+
+// openResult is what an open dialog reports for the response that ended it.
+// Anything but accept is a cancel, Escape and the window's close button
+// included. An accept with nothing selected is no paths and no error.
+func openResult(response int32, paths []string) ([]string, error) {
+	if response != gtkResponseAccept {
+		return nil, platform.ErrDialogCanceled
+	}
+	return paths, nil
 }
 
 func (d dialogs) ShowSaveDialog(parent platform.Window, o *platform.SaveDialogOptions, cb func(string, error)) {

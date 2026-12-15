@@ -20,6 +20,11 @@ import (
 // It is errors.ErrUnsupported too (errors.Is), which apps check.
 var ErrUnsupported error = unsupportedError{}
 
+// ErrDialogCanceled is what Dialogs.ShowOpenDialog reports when the user
+// cancels the dialog. A dialog the user confirms with nothing selected reports
+// neither paths nor an error.
+var ErrDialogCanceled = errors.New("dialog canceled")
+
 type unsupportedError struct{}
 
 func (unsupportedError) Error() string        { return "not supported on this platform" }

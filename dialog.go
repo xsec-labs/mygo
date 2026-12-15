@@ -1,6 +1,7 @@
 package mygo
 
 import (
+	"errors"
 	"strings"
 
 	"github.com/egoist/mygo/internal/platform"
@@ -114,7 +115,8 @@ func toFilters(fs []FileFilter) []platform.FileFilter {
 }
 
 // Open shows a dialog to pick files or directories and returns the chosen
-// paths, or nil when canceled.
+// paths. It returns ErrCanceled when the user cancels. A dialog confirmed with
+// nothing selected returns no paths and no error.
 func (DialogModule) Open(opts OpenDialogOptions) ([]string, error) {
 	needsApp("Dialog.Open")
 	type result struct {
@@ -143,6 +145,9 @@ func (DialogModule) Open(opts OpenDialogOptions) ([]string, error) {
 		return nil, errLoopStopped
 	}
 	r := await(ch)
+	if errors.Is(r.err, platform.ErrDialogCanceled) {
+		return nil, ErrCanceled
+	}
 	return r.paths, r.err
 }
 
