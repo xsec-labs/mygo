@@ -82,7 +82,7 @@ func (d dialogs) ShowOpenDialog(parent platform.Window, o *platform.OpenDialogOp
 	}
 	setupFileDialog(dlg, opts, o.Title, o.ButtonLabel, "", o.DefaultPath, o.Filters)
 	if failed(comCall(dlg, fdShow, ownerOf(parent))) {
-		cb(nil, nil) // canceled
+		cb(nil, platform.ErrDialogCanceled)
 		return
 	}
 	var items uintptr

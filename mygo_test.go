@@ -1665,6 +1665,15 @@ func TestModules(t *testing.T) {
 	if paths, err := Dialog.Open(OpenDialogOptions{}); err != nil || len(paths) != 1 {
 		t.Errorf("Dialog.Open = %v, %v", paths, err)
 	}
+	// A canceled dialog is ErrCanceled, not an empty choice; nothing selected is no paths and no error.
+	fb.OpenCanceled = true
+	if paths, err := Dialog.Open(OpenDialogOptions{}); err != ErrCanceled || paths != nil {
+		t.Errorf("canceled Dialog.Open = %v, %v, want ErrCanceled", paths, err)
+	}
+	fb.OpenCanceled, fb.OpenResult = false, nil
+	if paths, err := Dialog.Open(OpenDialogOptions{}); err != nil || paths != nil {
+		t.Errorf("Dialog.Open with nothing selected = %v, %v, want no paths and no error", paths, err)
+	}
 	fb.MessageResult = platform.MessageBoxResult{Response: 1, CheckboxChecked: true}
 	if res, err := Dialog.Message(MessageOptions{Buttons: []string{"OK", "Cancel"}}); err != nil || res.Button != 1 || !res.CheckboxChecked {
 		t.Errorf("Dialog.Message = %+v, %v", res, err)

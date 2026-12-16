@@ -114,7 +114,10 @@ type Backend struct {
 	JumpList        platform.JumpList
 	JumpListCommits int
 	// Dialog results returned by the next dialog.
-	OpenResult    []string
+	OpenResult []string
+	// OpenCanceled makes the open dialog report a cancel, as if the user
+	// dismissed it, until it is cleared.
+	OpenCanceled  bool
 	SaveResult    string
 	MessageResult platform.MessageBoxResult
 	// OnOpenDialog, OnSaveDialog and OnMessageBox, when set, answer the
@@ -914,6 +917,10 @@ func (a app) SetJumpList(list platform.JumpList) error {
 type dialogs struct{ b *Backend }
 
 func (d dialogs) ShowOpenDialog(_ platform.Window, o *platform.OpenDialogOptions, cb func([]string, error)) {
+	if d.b.OpenCanceled {
+		cb(nil, platform.ErrDialogCanceled)
+		return
+	}
 	if f := d.b.OnOpenDialog; f != nil {
 		cb(f(o), nil)
 		return

@@ -103,7 +103,7 @@ func (d dialogs) ShowOpenDialog(parent platform.Window, o *platform.OpenDialogOp
 			o.ShowHiddenFiles, o.CreateDirectories, o.TreatPackagesAsDirectories)
 		runPanel(panel, asWindow(parent), "beginSheetModalForWindow:completionHandler:", func(resp int) {
 			if resp != nsModalResponseOK {
-				cb(nil, nil)
+				cb(nil, platform.ErrDialogCanceled)
 				return
 			}
 			var paths []string

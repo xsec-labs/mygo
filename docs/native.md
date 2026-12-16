@@ -19,7 +19,7 @@ paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 	Title:    "Import",
 	Filters:  []mygo.FileFilter{{Name: "Images", Extensions: []string{"png", "jpg"}}},
 	Multiple: true,
-}) // nil when canceled
+}) // mygo.ErrCanceled when the user cancels
 
 // Choose where to save.
 path, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
