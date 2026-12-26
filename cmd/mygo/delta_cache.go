@@ -1,32 +1,36 @@
 package main
 
 import (
-	"cmp"
-	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"io"
-	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
-	"sync/atomic"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo/internal/update"
 )
 
 const (
-	deltaCacheEnv              = "MYGO_DELTA_CACHE_DIR"
-	deltaCacheKeepPerTarget    = 6
-	deltaDownloadStallTimeout  = 45 * time.Second
-	deltaHeaderTimeout         = 30 * time.Second
-	deltaTLSHandshakeTimeout   = 30 * time.Second
-	deltaArchiveFileSuffix     = ".tar.gz"
+	deltaCacheEnv           = "MYGO_DELTA_CACHE_DIR"
+	deltaCacheKeepPerTarget = 6
+	deltaArchiveFileSuffix  = ".tar.gz"
 )
+
+var deltaTargetLocks sync.Map
+
+func lockDeltaTarget(targetDir string) func() {
+	v, _ := deltaTargetLocks.LoadOrStore(targetDir, &sync.Mutex{})
+	mu := v.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
+}
 
 type deltaCacheKey struct {
 	Target    string
@@ -67,11 +71,18 @@ func resolveDeltaCacheDir() (string, error) {
 	return filepath.Join(base, "mygo", "delta-archives"), nil
 }
 
+func sanitizeDeltaTarget(target string) string {
+	s := strings.ReplaceAll(target, string(filepath.Separator), "_")
+	return strings.ReplaceAll(s, "/", "_")
+}
+
+func deltaCacheTargetDir(cacheDir, target string) string {
+	return filepath.Join(cacheDir, sanitizeDeltaTarget(target))
+}
+
 func deltaCacheEntryPath(cacheDir string, key deltaCacheKey) string {
 	sum := sha256.Sum256([]byte(key.URL + "\x00" + key.Version + "\x00" + key.Signature))
-	safeTarget := strings.ReplaceAll(key.Target, string(filepath.Separator), "_")
-	safeTarget = strings.ReplaceAll(safeTarget, "/", "_")
-	return filepath.Join(cacheDir, safeTarget, hex.EncodeToString(sum[:])+deltaArchiveFileSuffix)
+	return filepath.Join(deltaCacheTargetDir(cacheDir, key.Target), hex.EncodeToString(sum[:])+deltaArchiveFileSuffix)
 }
 
 func fetchSignedCached(req deltaFetchRequest) error {
@@ -91,7 +102,10 @@ func fetchSignedCached(req deltaFetchRequest) error {
 		logf("Delta cache hit for %s %s", req.Target, req.Base.Version)
 		return nil
 	}
+	return downloadAndCacheArchive(cachePath, req)
+}
 
+func downloadAndCacheArchive(cachePath string, req deltaFetchRequest) error {
 	targetDir := filepath.Dir(cachePath)
 	if err := os.MkdirAll(targetDir, 0o755); err != nil {
 		return err
@@ -107,14 +121,27 @@ func fetchSignedCached(req deltaFetchRequest) error {
 	if err := fetchSignedWithStallGuard(req.Base, req.Pub, tmpPath); err != nil {
 		return err
 	}
-	if err := os.Rename(tmpPath, cachePath); err != nil {
+	if err := commitCachedArchive(cachePath, tmpPath, req); err != nil {
 		return err
 	}
-	_ = pruneDeltaCacheTarget(targetDir, deltaCacheKeepPerTarget)
 	return materializeArchive(cachePath, req.Dst)
 }
 
+func commitCachedArchive(cachePath, tmpPath string, req deltaFetchRequest) error {
+	unlock := lockDeltaTarget(filepath.Dir(cachePath))
+	defer unlock()
+	if verifyCachedArchive(cachePath, req.Base, req.Pub) == nil {
+		now := time.Now()
+		_ = os.Chtimes(cachePath, now, now)
+		return nil
+	}
+	return os.Rename(tmpPath, cachePath)
+}
+
 func tryReuseCachedArchive(cachePath string, req deltaFetchRequest) (bool, error) {
+	unlock := lockDeltaTarget(filepath.Dir(cachePath))
+	defer unlock()
+
 	if _, err := os.Stat(cachePath); err != nil {
 		if os.IsNotExist(err) {
 			return false, nil
@@ -123,7 +150,9 @@ func tryReuseCachedArchive(cachePath string, req deltaFetchRequest) (bool, error
 	}
 	if err := verifyCachedArchive(cachePath, req.Base, req.Pub); err != nil {
 		warnf("Removing corrupt delta cache entry %s: %v", filepath.Base(cachePath), err)
-		_ = os.Remove(cachePath)
+		if rerr := os.Remove(cachePath); rerr != nil && !os.IsNotExist(rerr) {
+			return false, rerr
+		}
 		return false, nil
 	}
 	now := time.Now()
@@ -181,13 +210,20 @@ func storeDeltaCacheArchive(req deltaStoreRequest) error {
 	if err := copyFileContents(req.SrcPath, tmpPath); err != nil {
 		return err
 	}
-	if err := os.Rename(tmpPath, cachePath); err != nil {
-		return err
+	unlock := lockDeltaTarget(targetDir)
+	defer unlock()
+	if _, err := os.Stat(cachePath); err == nil {
+		now := time.Now()
+		_ = os.Chtimes(cachePath, now, now)
+		return nil
 	}
-	return pruneDeltaCacheTarget(targetDir, deltaCacheKeepPerTarget)
+	return os.Rename(tmpPath, cachePath)
 }
 
 func pruneDeltaCacheTarget(targetDir string, keep int) error {
+	unlock := lockDeltaTarget(targetDir)
+	defer unlock()
+
 	entries, err := os.ReadDir(targetDir)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -195,11 +231,25 @@ func pruneDeltaCacheTarget(targetDir string, keep int) error {
 		}
 		return err
 	}
-	type item struct {
-		path    string
-		modTime time.Time
+	cached := listCachedArchives(targetDir, entries)
+	if len(cached) <= keep {
+		return nil
 	}
-	var cached []item
+	for _, old := range cached[keep:] {
+		if err := os.Remove(old.path); err != nil && !os.IsNotExist(err) {
+			return err
+		}
+	}
+	return nil
+}
+
+type cachedArchiveEntry struct {
+	path    string
+	modTime time.Time
+}
+
+func listCachedArchives(targetDir string, entries []os.DirEntry) []cachedArchiveEntry {
+	var cached []cachedArchiveEntry
 	for _, e := range entries {
 		if e.IsDir() || strings.HasPrefix(e.Name(), ".") || !strings.HasSuffix(e.Name(), deltaArchiveFileSuffix) {
 			continue
@@ -208,10 +258,7 @@ func pruneDeltaCacheTarget(targetDir string, keep int) error {
 		if err != nil {
 			continue
 		}
-		cached = append(cached, item{path: filepath.Join(targetDir, e.Name()), modTime: info.ModTime()})
-	}
-	if len(cached) <= keep {
-		return nil
+		cached = append(cached, cachedArchiveEntry{path: filepath.Join(targetDir, e.Name()), modTime: info.ModTime()})
 	}
 	sort.Slice(cached, func(i, j int) bool {
 		if !cached[i].modTime.Equal(cached[j].modTime) {
@@ -219,16 +266,17 @@ func pruneDeltaCacheTarget(targetDir string, keep int) error {
 		}
 		return cached[i].path > cached[j].path
 	})
-	for _, old := range cached[keep:] {
-		_ = os.Remove(old.path)
-	}
-	return nil
+	return cached
 }
 
 func materializeArchive(src, dst string) error {
-	_ = os.Remove(dst)
-	if err := os.Link(src, dst); err == nil {
-		return nil
+	if err := os.Remove(dst); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if runtime.GOOS != "windows" {
+		if err := os.Link(src, dst); err == nil {
+			return nil
+		}
 	}
 	return copyFileContents(src, dst)
 }
@@ -249,84 +297,4 @@ func copyFileContents(src, dst string) error {
 		err = cerr
 	}
 	return err
-}
-
-func fetchSignedWithStallGuard(base update.Archive, pub ed25519.PublicKey, dst string) error {
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	resp, err := updateGetStream(ctx, base.URL)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
-	f, err := os.Create(dst)
-	if err != nil {
-		return err
-	}
-	sum := sha256.New()
-	reader := &stallWatchReader{r: io.LimitReader(resp.Body, base.Size+1), cancel: cancel, timeout: deltaDownloadStallTimeout}
-	n, err := io.Copy(io.MultiWriter(f, sum), reader)
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	switch {
-	case reader.stalled.Load():
-		return fmt.Errorf("downloading %s: stalled with no data for %v", base.URL, deltaDownloadStallTimeout)
-	case err != nil:
-		return fmt.Errorf("downloading %s: %w", base.URL, err)
-	case n != base.Size:
-		return fmt.Errorf("%s has %d bytes, not %d", base.URL, n, base.Size)
-	case update.Verify(pub, sum.Sum(nil), base.Signature) != nil:
-		return fmt.Errorf("%s is not signed with the key of updates.publicKey", base.URL)
-	}
-	return nil
-}
-
-func updateGetStream(ctx context.Context, u string) (*http.Response, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("User-Agent", "mygo/"+version)
-	if token := cmp.Or(os.Getenv("GH_TOKEN"), os.Getenv("GITHUB_TOKEN")); token != "" && req.URL.Host == "api.github.com" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-	client := &http.Client{
-		Transport: &http.Transport{
-			Proxy:                 http.ProxyFromEnvironment,
-			TLSHandshakeTimeout:   deltaTLSHandshakeTimeout,
-			ResponseHeaderTimeout: deltaHeaderTimeout,
-		},
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	if resp.StatusCode != http.StatusOK {
-		resp.Body.Close()
-		if resp.StatusCode == http.StatusNotFound {
-			return nil, errNotPublished
-		}
-		return nil, fmt.Errorf("GET %s: %s", u, resp.Status)
-	}
-	return resp, nil
-}
-
-type stallWatchReader struct {
-	r       io.Reader
-	cancel  context.CancelFunc
-	timeout time.Duration
-	stalled atomic.Bool
-}
-
-func (s *stallWatchReader) Read(p []byte) (int, error) {
-	timer := time.AfterFunc(s.timeout, func() {
-		s.stalled.Store(true)
-		s.cancel()
-	})
-	n, err := s.r.Read(p)
-	timer.Stop()
-	return n, err
 }

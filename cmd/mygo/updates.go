@@ -302,11 +302,19 @@ func writeArchive(c *Config, stage, target string, entries []string) ([]string, 
 	}
 	files := []string{archive}
 	if n := c.Updates.deltas(); n > 0 {
-		deltas, err := writeDeltas(c, key, stage, target, entries, &m, n, cacheDir)
+		deltas, err := writeDeltas(deltaRunSpec{
+			cfg: c, key: key, stage: stage, target: target,
+			entries: entries, manifest: &m, count: n, cacheDir: cacheDir,
+		})
 		if err != nil {
 			return nil, err
 		}
 		files = append(files, deltas...)
+	}
+	if cacheDir != "" {
+		if err := pruneDeltaCacheTarget(deltaCacheTargetDir(cacheDir, target), deltaCacheKeepPerTarget); err != nil {
+			return nil, err
+		}
 	}
 	data, _ := json.MarshalIndent(m, "", "  ")
 	manifest := filepath.Join(stage, update.ManifestName(target))
@@ -352,6 +360,17 @@ func signFile(key ed25519.PrivateKey, kind, app, target, version, from string, d
 
 const maxDeltaWorkers = 3
 
+type deltaRunSpec struct {
+	cfg      *Config
+	key      ed25519.PrivateKey
+	stage    string
+	target   string
+	entries  []string
+	manifest *update.Manifest
+	count    int
+	cacheDir string
+}
+
 type deltaBuildOutcome struct {
 	name  string
 	path  string
@@ -365,7 +384,26 @@ type deltaBuildOutcome struct {
 // downloads. It adds them to m, with the archives the next version makes
 // deltas from, and returns the files written. Deltas only save downloads,
 // so a version without one is skipped with a message.
-func writeDeltas(c *Config, key ed25519.PrivateKey, stage, target string, entries []string, m *update.Manifest, n int, cacheDir string) ([]string, error) {
+func writeDeltas(spec deltaRunSpec) ([]string, error) {
+	published := fetchPublishedManifests(spec.cfg, spec.target)
+	bases := deltaBases(published, spec.cfg.Version)
+	if len(bases) == 0 {
+		logf("No delta updates for %s: no version before %s is published", spec.target, spec.cfg.Version)
+		return nil, nil
+	}
+	bases = bases[:min(len(bases), spec.count)]
+	spec.manifest.Previous = bases[:min(len(bases), spec.count-1)]
+
+	work, err := os.MkdirTemp("", "mygo-delta-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(work)
+	outcomes := runDeltaWorkers(spec, bases, work)
+	return collectDeltaOutcomes(spec, bases, outcomes), nil
+}
+
+func fetchPublishedManifests(c *Config, target string) []*update.Manifest {
 	feeds := []string{c.updateFeed(target)}
 	if f := c.previewFeed(target); f != "" {
 		feeds = append(feeds, f)
@@ -382,25 +420,14 @@ func writeDeltas(c *Config, key ed25519.PrivateKey, stage, target string, entrie
 			published = append(published, pm)
 		}
 	}
-	bases := deltaBases(published, c.Version)
-	if len(bases) == 0 {
-		logf("No delta updates for %s: no version before %s is published", target, c.Version)
-		return nil, nil
-	}
-	bases = bases[:min(len(bases), n)]
-	m.Previous = bases[:min(len(bases), n-1)]
+	return published
+}
 
-	work, err := os.MkdirTemp("", "mygo-delta-")
-	if err != nil {
-		return nil, err
+func runDeltaWorkers(spec deltaRunSpec, bases []update.Archive, work string) []deltaBuildOutcome {
+	newDir, newEntries := spec.stage, spec.entries
+	if strings.HasPrefix(spec.target, "darwin-") {
+		newDir, newEntries = filepath.Join(spec.stage, spec.entries[0]), nil
 	}
-	defer os.RemoveAll(work)
-	// The app as the delta has it: inside the bundle on macOS.
-	newDir, newEntries := stage, entries
-	if strings.HasPrefix(target, "darwin-") {
-		newDir, newEntries = filepath.Join(stage, entries[0]), nil
-	}
-
 	outcomes := make([]deltaBuildOutcome, len(bases))
 	sem := make(chan struct{}, min(len(bases), maxDeltaWorkers))
 	var wg sync.WaitGroup
@@ -410,32 +437,39 @@ func writeDeltas(c *Config, key ed25519.PrivateKey, stage, target string, entrie
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			name := slugify(c.executableName()) + "-" + b.Version + "-to-" + c.Version + "-" + target + ".delta"
-			outPath := filepath.Join(stage, name)
-			d, derr := writeDelta(key, b, filepath.Join(work, strconv.Itoa(idx)), outPath, c.updateApp(), target, c.Version, newDir, newEntries, cacheDir)
+			name := slugify(spec.cfg.executableName()) + "-" + b.Version + "-to-" + spec.cfg.Version + "-" + spec.target + ".delta"
+			outPath := filepath.Join(spec.stage, name)
+			d, derr := writeDelta(deltaJobSpec{
+				key: spec.key, base: b, work: filepath.Join(work, strconv.Itoa(idx)),
+				path: outPath, app: spec.cfg.updateApp(), target: spec.target,
+				version: spec.cfg.Version, newDir: newDir, newEntries: newEntries, cacheDir: spec.cacheDir,
+			})
 			outcomes[idx] = deltaBuildOutcome{name: name, path: outPath, delta: d, err: derr}
 		}(i, base)
 	}
 	wg.Wait()
+	return outcomes
+}
 
+func collectDeltaOutcomes(spec deltaRunSpec, bases []update.Archive, outcomes []deltaBuildOutcome) []string {
 	var files []string
 	for i, base := range bases {
 		res := outcomes[i]
 		switch {
 		case res.err != nil:
-			warnf("No delta update from %s for %s: %v", base.Version, target, res.err)
+			warnf("No delta update from %s for %s: %v", base.Version, spec.target, res.err)
 			continue
-		case res.delta.Size >= m.Size:
+		case res.delta.Size >= spec.manifest.Size:
 			os.Remove(res.path)
-			logf("No delta update from %s for %s: it is not smaller than the archive", base.Version, target)
+			logf("No delta update from %s for %s: it is not smaller than the archive", base.Version, spec.target)
 			continue
 		}
-		res.delta.URL = c.updateFile(res.name, false)
-		m.Deltas = append(m.Deltas, res.delta)
+		res.delta.URL = spec.cfg.updateFile(res.name, false)
+		spec.manifest.Deltas = append(spec.manifest.Deltas, res.delta)
 		files = append(files, res.path)
-		logf("Made the delta update from %s for %s: %s, instead of %s", base.Version, target, formatSize(res.delta.Size), formatSize(m.Size))
+		logf("Made the delta update from %s for %s: %s, instead of %s", base.Version, spec.target, formatSize(res.delta.Size), formatSize(spec.manifest.Size))
 	}
-	return files, nil
+	return files
 }
 
 // deltaBases returns the versions before version that delta updates are made
@@ -466,19 +500,32 @@ func deltaBases(published []*update.Manifest, version string) []update.Archive {
 	return append(bases, previous...)
 }
 
+type deltaJobSpec struct {
+	key        ed25519.PrivateKey
+	base       update.Archive
+	work       string
+	path       string
+	app        string
+	target     string
+	version    string
+	newDir     string
+	newEntries []string
+	cacheDir   string
+}
+
 // writeDelta downloads the archive of base into work, checks that it is
 // signed with key, and writes the delta from it to the app of version in
 // newDir for app and target to path.
-func writeDelta(key ed25519.PrivateKey, base update.Archive, work, path, app, target, version, newDir string, newEntries []string, cacheDir string) (update.Delta, error) {
-	if err := os.MkdirAll(work, 0o755); err != nil {
+func writeDelta(job deltaJobSpec) (update.Delta, error) {
+	if err := os.MkdirAll(job.work, 0o755); err != nil {
 		return update.Delta{}, err
 	}
-	archive := filepath.Join(work, "archive.tar.gz")
+	archive := filepath.Join(job.work, "archive.tar.gz")
 	if err := fetchSignedCached(deltaFetchRequest{
-		CacheDir: cacheDir,
-		Target:   target,
-		Base:     base,
-		Pub:      key.Public().(ed25519.PublicKey),
+		CacheDir: job.cacheDir,
+		Target:   job.target,
+		Base:     job.base,
+		Pub:      job.key.Public().(ed25519.PublicKey),
 		Dst:      archive,
 	}); err != nil {
 		return update.Delta{}, err
@@ -487,32 +534,32 @@ func writeDelta(key ed25519.PrivateKey, base update.Archive, work, path, app, ta
 	if err != nil {
 		return update.Delta{}, err
 	}
-	oldDir := filepath.Join(work, "app")
+	oldDir := filepath.Join(job.work, "app")
 	err = update.ExtractArchive(f, oldDir)
 	f.Close()
 	if err != nil {
 		return update.Delta{}, err
 	}
-	if newEntries == nil { // a bundle
+	if job.newEntries == nil { // a bundle
 		all, _ := os.ReadDir(oldDir)
 		if len(all) != 1 || !strings.HasSuffix(all[0].Name(), ".app") {
 			return update.Delta{}, errors.New("its archive holds no app bundle")
 		}
 		oldDir = filepath.Join(oldDir, all[0].Name())
 	}
-	size, digest, err := writeSigned(path, key, func(w io.Writer) error {
-		return update.WriteDelta(w, base.Version, version, oldDir, newDir, newEntries)
+	size, digest, err := writeSigned(job.path, job.key, func(w io.Writer) error {
+		return update.WriteDelta(w, job.base.Version, job.version, oldDir, job.newDir, job.newEntries)
 	})
 	if err != nil {
-		os.Remove(path)
+		os.Remove(job.path)
 		return update.Delta{}, err
 	}
-	sig, bound, err := signFile(key, update.KindDelta, app, target, version, base.Version, digest)
+	sig, bound, err := signFile(job.key, update.KindDelta, job.app, job.target, job.version, job.base.Version, digest)
 	if err != nil {
-		os.Remove(path)
+		os.Remove(job.path)
 		return update.Delta{}, err
 	}
-	return update.Delta{From: base.Version, Size: size, Signature: sig, Bound: bound}, nil
+	return update.Delta{From: job.base.Version, Size: size, Signature: sig, Bound: bound}, nil
 }
 
 var errNotPublished = errors.New("not published")
@@ -542,34 +589,6 @@ func fetchManifest(feed string) (*update.Manifest, error) {
 		return nil, fmt.Errorf("reading %s: %w", u, err)
 	}
 	return &m, nil
-}
-
-// fetchSigned downloads a file of an update to path and checks its size
-// and signature.
-func fetchSigned(u string, size int64, signature string, pub ed25519.PublicKey, path string) error {
-	resp, err := updateGet(u, 10*time.Minute)
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	f, err := os.Create(path)
-	if err != nil {
-		return err
-	}
-	sum := sha256.New()
-	n, err := io.Copy(io.MultiWriter(f, sum), io.LimitReader(resp.Body, size+1))
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	switch {
-	case err != nil:
-		return fmt.Errorf("downloading %s: %w", u, err)
-	case n != size:
-		return fmt.Errorf("%s has %d bytes, not %d", u, n, size)
-	case update.Verify(pub, sum.Sum(nil), signature) != nil:
-		return fmt.Errorf("%s is not signed with the key of updates.publicKey", u)
-	}
-	return nil
 }
 
 // updateGet requests a published file of an update, which takes at most
