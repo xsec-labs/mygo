@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo/internal/update"
@@ -349,6 +350,15 @@ func signFile(key ed25519.PrivateKey, kind, app, target, version, from string, d
 	return update.Sign(key, digest), bound, err
 }
 
+const maxDeltaWorkers = 3
+
+type deltaBuildOutcome struct {
+	name  string
+	path  string
+	delta update.Delta
+	err   error
+}
+
 // writeDeltas makes delta updates to the app of target in stage from the
 // n versions before it, as Sparkle does: the version of the published
 // manifest of target and those it lists as previous, whose archives it
@@ -390,24 +400,40 @@ func writeDeltas(c *Config, key ed25519.PrivateKey, stage, target string, entrie
 	if strings.HasPrefix(target, "darwin-") {
 		newDir, newEntries = filepath.Join(stage, entries[0]), nil
 	}
+
+	outcomes := make([]deltaBuildOutcome, len(bases))
+	sem := make(chan struct{}, min(len(bases), maxDeltaWorkers))
+	var wg sync.WaitGroup
+	for i, base := range bases {
+		wg.Add(1)
+		go func(idx int, b update.Archive) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			name := slugify(c.executableName()) + "-" + b.Version + "-to-" + c.Version + "-" + target + ".delta"
+			outPath := filepath.Join(stage, name)
+			d, derr := writeDelta(key, b, filepath.Join(work, strconv.Itoa(idx)), outPath, c.updateApp(), target, c.Version, newDir, newEntries, cacheDir)
+			outcomes[idx] = deltaBuildOutcome{name: name, path: outPath, delta: d, err: derr}
+		}(i, base)
+	}
+	wg.Wait()
+
 	var files []string
 	for i, base := range bases {
-		name := slugify(c.executableName()) + "-" + base.Version + "-to-" + c.Version + "-" + target + ".delta"
-		path := filepath.Join(stage, name)
-		d, err := writeDelta(key, base, filepath.Join(work, strconv.Itoa(i)), path, c.updateApp(), target, c.Version, newDir, newEntries, cacheDir)
+		res := outcomes[i]
 		switch {
-		case err != nil:
-			warnf("No delta update from %s for %s: %v", base.Version, target, err)
+		case res.err != nil:
+			warnf("No delta update from %s for %s: %v", base.Version, target, res.err)
 			continue
-		case d.Size >= m.Size:
-			os.Remove(path)
+		case res.delta.Size >= m.Size:
+			os.Remove(res.path)
 			logf("No delta update from %s for %s: it is not smaller than the archive", base.Version, target)
 			continue
 		}
-		d.URL = c.updateFile(name, false)
-		m.Deltas = append(m.Deltas, d)
-		files = append(files, path)
-		logf("Made the delta update from %s for %s: %s, instead of %s", base.Version, target, formatSize(d.Size), formatSize(m.Size))
+		res.delta.URL = c.updateFile(res.name, false)
+		m.Deltas = append(m.Deltas, res.delta)
+		files = append(files, res.path)
+		logf("Made the delta update from %s for %s: %s, instead of %s", base.Version, target, formatSize(res.delta.Size), formatSize(m.Size))
 	}
 	return files, nil
 }
