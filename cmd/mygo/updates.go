@@ -285,9 +285,23 @@ func writeArchive(c *Config, stage, target string, entries []string) ([]string, 
 		Signature: sig,
 		Bound:     bound,
 	}
+	cacheDir, err := resolveDeltaCacheDir()
+	if err != nil {
+		return nil, err
+	}
+	if err := storeDeltaCacheArchive(deltaStoreRequest{
+		CacheDir:   cacheDir,
+		Target:     target,
+		Version:    c.Version,
+		ArchiveURL: m.URL,
+		Signature:  sig,
+		SrcPath:    archive,
+	}); err != nil {
+		return nil, err
+	}
 	files := []string{archive}
 	if n := c.Updates.deltas(); n > 0 {
-		deltas, err := writeDeltas(c, key, stage, target, entries, &m, n)
+		deltas, err := writeDeltas(c, key, stage, target, entries, &m, n, cacheDir)
 		if err != nil {
 			return nil, err
 		}
@@ -341,7 +355,7 @@ func signFile(key ed25519.PrivateKey, kind, app, target, version, from string, d
 // downloads. It adds them to m, with the archives the next version makes
 // deltas from, and returns the files written. Deltas only save downloads,
 // so a version without one is skipped with a message.
-func writeDeltas(c *Config, key ed25519.PrivateKey, stage, target string, entries []string, m *update.Manifest, n int) ([]string, error) {
+func writeDeltas(c *Config, key ed25519.PrivateKey, stage, target string, entries []string, m *update.Manifest, n int, cacheDir string) ([]string, error) {
 	feeds := []string{c.updateFeed(target)}
 	if f := c.previewFeed(target); f != "" {
 		feeds = append(feeds, f)
@@ -380,7 +394,7 @@ func writeDeltas(c *Config, key ed25519.PrivateKey, stage, target string, entrie
 	for i, base := range bases {
 		name := slugify(c.executableName()) + "-" + base.Version + "-to-" + c.Version + "-" + target + ".delta"
 		path := filepath.Join(stage, name)
-		d, err := writeDelta(key, base, filepath.Join(work, strconv.Itoa(i)), path, c.updateApp(), target, c.Version, newDir, newEntries)
+		d, err := writeDelta(key, base, filepath.Join(work, strconv.Itoa(i)), path, c.updateApp(), target, c.Version, newDir, newEntries, cacheDir)
 		switch {
 		case err != nil:
 			warnf("No delta update from %s for %s: %v", base.Version, target, err)
@@ -429,12 +443,18 @@ func deltaBases(published []*update.Manifest, version string) []update.Archive {
 // writeDelta downloads the archive of base into work, checks that it is
 // signed with key, and writes the delta from it to the app of version in
 // newDir for app and target to path.
-func writeDelta(key ed25519.PrivateKey, base update.Archive, work, path, app, target, version, newDir string, newEntries []string) (update.Delta, error) {
+func writeDelta(key ed25519.PrivateKey, base update.Archive, work, path, app, target, version, newDir string, newEntries []string, cacheDir string) (update.Delta, error) {
 	if err := os.MkdirAll(work, 0o755); err != nil {
 		return update.Delta{}, err
 	}
 	archive := filepath.Join(work, "archive.tar.gz")
-	if err := fetchSigned(base.URL, base.Size, base.Signature, key.Public().(ed25519.PublicKey), archive); err != nil {
+	if err := fetchSignedCached(deltaFetchRequest{
+		CacheDir: cacheDir,
+		Target:   target,
+		Base:     base,
+		Pub:      key.Public().(ed25519.PublicKey),
+		Dst:      archive,
+	}); err != nil {
 		return update.Delta{}, err
 	}
 	f, err := os.Open(archive)
