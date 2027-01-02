@@ -130,3 +130,19 @@ func TestInlineMathNil(t *testing.T) {
 		t.Errorf("text %q", got)
 	}
 }
+
+// TestInlineMathText shows math within text as the text InlineMathText
+// gives, and asks InlineMath for the math it leaves.
+func TestInlineMathText(t *testing.T) {
+	var m mathRecorder
+	o := m.options()
+	o.InlineMathText = func(tex string) (string, bool) { return "x²", tex == "x^2" }
+	src := "Let $x^2$ and $y_i$ be."
+	tt := ui.NewTester(func(c *ui.Context) { View(c, src, o) }, 600, 400)
+	if !tt.HasText("x²") || tt.HasText("x^2") {
+		t.Fatalf("x^2 does not show as x²: %q", tt.Texts())
+	}
+	if len(m.asked) != 1 || m.asked[0] != "y_i" {
+		t.Fatalf("InlineMath was asked for %q, want only y_i", m.asked)
+	}
+}

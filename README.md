@@ -35,6 +35,7 @@ here has been sent upstream yet.
 | `WebViewOptions.Untrusted`: web views for pages the app does not trust | xSecDesktop task T-02, commit `cf7ecd0` | issue [egoist/mygo#729](https://github.com/egoist/mygo/issues/729) |
 | `markdown/parser`: `Document.Set` keeps no copy per append | xSecDesktop task T-01b, commit `607aad7` | none filed |
 | `ui.MenuItem.Letter`: one-key choice in context menus | xSecDesktop session and project menus | none filed |
+| `markdown.Options.InlineMathText` (`xsec/next`): math within text shown as other text | xSecDesktop chat, which shows TeX as Unicode | none filed |
 | `uiv0`, `plugins/terminalv0`, `plugins/glassv0`: the old UI engine in its own directories | xSecDesktop's move to MyGo 1.0 | not for upstream |
 
 ### The old UI engine: `uiv0`

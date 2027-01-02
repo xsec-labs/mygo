@@ -95,6 +95,8 @@ type spanBuilder struct {
 	notes func(label string) int
 	// linkIndex is the inline of the link being built.
 	linkIndex int
+	// mathText gives the text of math within text (Options.InlineMathText).
+	mathText func(tex string) (string, bool)
 	// math makes math within text objects (Options.InlineMath).
 	math func(tex string, size float32) (InlineObject, bool)
 	// linkIcon makes the objects at the start of links (Options.LinkIcon).
@@ -423,6 +425,12 @@ func (sb *spanBuilder) inlines(from, to int, s spanStyle) {
 				sb.add(n.Text, n.Start, n.End, true, s, link)
 			}
 		case parser.Math:
+			if sb.mathText != nil && !n.Display {
+				if text, ok := sb.mathText(n.Text); ok {
+					sb.add(text, n.Start, n.End, false, s, link)
+					continue
+				}
+			}
 			if sb.mathObject(n, sb.htmlStyle(s), link) {
 				continue
 			}

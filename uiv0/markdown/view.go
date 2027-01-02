@@ -126,6 +126,11 @@ type Options struct {
 	// TeX. It is asked again whenever the paragraph changes, as every
 	// frame of a paragraph streaming in: keep what it makes.
 	InlineMath func(tex string, size float32) (InlineObject, bool)
+	// InlineMathText, when set, is asked first for the text to show for
+	// math within text, from its TeX, as x² for x^2: it wraps and takes
+	// the style of the text around it. When it returns false, InlineMath
+	// is asked. Copying gives the math's source.
+	InlineMathText func(tex string) (string, bool)
 	// HTML, when set, builds HTML blocks from their HTML, which show as
 	// their HTML without it; within text, the tags of formatting (<b>,
 	// <i>, <code>, <br>, <mark>, <sub>, …) apply, and other tags show as
@@ -605,6 +610,7 @@ func (st *viewState) para(i int, base spanStyle) *para {
 	sb.fade = st.fade
 	sb.notes = st.noteNumber
 	sb.math = st.o.InlineMath
+	sb.mathText = st.o.InlineMathText
 	sb.linkIcon = st.o.LinkIcon
 	sb.linkColor = nil
 	if st.o.LinkColor != nil {

@@ -388,6 +388,11 @@ app.md.InlineMath = func(tex string, size float32) (markdown.InlineObject, bool)
 }
 ```
 
+An app that shows math as other text rather than drawing it, as x² for
+x^2, sets `InlineMathText` instead: the text wraps and takes the style of
+the text around it. `InlineMath` is asked for the math it returns false
+for.
+
 Raw HTML shows as text, so that a reply cannot hide anything. Within
 text, the tags of formatting that models write (`<b>`, `<i>`, `<u>`,
 `<s>`, `<code>`, `<kbd>`, `<mark>`, `<sub>`, `<sup>` and `<br>`) apply;
