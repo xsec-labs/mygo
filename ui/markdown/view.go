@@ -30,6 +30,12 @@ type Options struct {
 	// views to show; until it has, they show its description. Without
 	// it, images show as their descriptions. FileImages loads files.
 	LoadImage func(url string) (ui.ImageSource, error)
+	// OnImage, when set, handles a click on an image of a paragraph of
+	// images that has loaded, or Enter or Space while it has the focus, as
+	// to show it larger: src is what LoadImage returned and alt its
+	// description. The image then takes the keyboard focus, shows the
+	// pointing hand and is a button to assistive technology.
+	OnImage func(src ui.ImageSource, alt string)
 
 	// CodeBlock, when set, builds code blocks in place of DefaultCodeBlock,
 	// which it can call to wrap it; Code builds the code blocks of the

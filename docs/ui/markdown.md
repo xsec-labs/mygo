@@ -138,6 +138,13 @@ as they are, at most as wide as the view.
 app.md.LoadImage = markdown.FileImages(filepath.Dir(app.path))
 ```
 
+`OnImage` handles a click on a loaded image of such a paragraph, or Enter
+or Space while it has the focus, as to show it larger:
+
+```go
+app.md.OnImage = func(src ui.ImageSource, alt string) { app.viewer.show(src, alt) }
+```
+
 ## Code
 
 Fenced code is highlighted in its language with the tokenizers and the
