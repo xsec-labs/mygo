@@ -105,6 +105,15 @@ func (st *viewState) images(c *ui.Context, i int) ui.Element {
 			if n.Title != "" {
 				img.Tooltip(n.Title)
 			}
+			if open := st.o.OnImage; open != nil {
+				if alt == "" {
+					img.Label(l10n.In(c.Locale()).Image())
+				}
+				img.Role(ui.RoleButton).Focusable().Cursor(ui.CursorPointer)
+				if img.Clicked() {
+					open(src, alt)
+				}
+			}
 		}
 	})
 }
