@@ -4,7 +4,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // A table that builds only the columns in view tells assistive technology

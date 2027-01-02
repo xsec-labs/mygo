@@ -8,7 +8,7 @@ import (
 
 	"github.com/egoist/mygo"
 	win "github.com/egoist/mygo/internal/windows"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // The items MyGo draws of a context menu are as wide as they need, at the

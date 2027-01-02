@@ -4,7 +4,7 @@ import (
 	"math"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // about reports whether two lengths in DIPs are the same within a pixel's

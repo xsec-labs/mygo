@@ -16,7 +16,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/native"
 	"github.com/egoist/mygo/native/internal/roundtrip"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // T is what the checks use of a test: testing.T's methods, which the app

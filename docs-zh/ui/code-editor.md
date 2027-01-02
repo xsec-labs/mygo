@@ -5,7 +5,7 @@
 `ui/editor` 包为原生 UI 提供代码编辑器和[差异查看器](diff-viewer.md)，参考 Zed 设计：支持语法高亮、多个插入符和选区、软换行、折叠、查找与替换、补全、悬停提示，以及应用或语言服务器提供的诊断和内联提示；还能将文本区段显示为其他内容，并提供代码编辑器常用的命令和按键。它只对视口中的行排版和绘制，因此百万行文件也能像十行文件一样滚动和编辑。
 
 ```go
-import "github.com/egoist/mygo/ui/editor"
+import "github.com/egoist/mygo/uiv0/editor"
 
 // Kept by the app, as its other state.
 buf := editor.NewBuffer(source)

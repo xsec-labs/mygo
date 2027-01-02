@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // TestInputRegion clicks a desktop pet: a frameless, transparent window

@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/internal/platform"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // hide is a replacement showing nothing.

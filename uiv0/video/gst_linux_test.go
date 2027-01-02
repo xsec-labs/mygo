@@ -17,7 +17,7 @@ import (
 
 	"github.com/egoist/mygo/internal/media"
 	"github.com/egoist/mygo/internal/wait"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // rgb.webm is rgb.mp4 in WebM, VP9 with Opus, a keyframe at each colour,

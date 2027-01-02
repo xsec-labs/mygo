@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown/parser"
+	"github.com/egoist/mygo/uiv0"
+	"github.com/egoist/mygo/uiv0/markdown/parser"
 )
 
 func TestViewAnchorInitialAndRepeated(t *testing.T) {

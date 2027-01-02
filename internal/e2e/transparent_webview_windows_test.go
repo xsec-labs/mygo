@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // TestTransparentWebWindow reads the screen through a transparent web page.

@@ -22,7 +22,7 @@ A player comes from one of two places:
   format.
 
 ```go
-import "github.com/egoist/mygo/ui/video"
+import "github.com/egoist/mygo/uiv0/video"
 
 //go:embed trailer.mp4
 var trailerMP4 []byte

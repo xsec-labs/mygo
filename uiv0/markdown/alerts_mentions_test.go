@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown/parser"
+	"github.com/egoist/mygo/uiv0"
+	"github.com/egoist/mygo/uiv0/markdown/parser"
 )
 
 func TestViewAlert(t *testing.T) {

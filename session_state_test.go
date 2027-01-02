@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/internal/fake"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // restored returns what the fake engine put back of a page's session

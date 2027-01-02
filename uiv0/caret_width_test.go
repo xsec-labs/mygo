@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 func TestCaretWidthRasterizesDIPsForInputAndArea(t *testing.T) {

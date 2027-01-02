@@ -5,7 +5,7 @@ window. It uses native UI, including in browsers, and needs no registry,
 background worker or extra dependency.
 
 ```go
-import "github.com/egoist/mygo/ui/command"
+import "github.com/egoist/mygo/uiv0/command"
 
 // Keep the state in the app, one per palette and window.
 app.palette = command.State{Label: "Commands"}

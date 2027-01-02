@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"math"
 
-	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/shader"
+	"github.com/egoist/mygo/uiv0"
+	"github.com/egoist/mygo/uiv0/shader"
 )
 
 // Group is a row of elements on one pane of glass, whose corners merge

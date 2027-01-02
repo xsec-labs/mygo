@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/transfer"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // shots is where the tests leave their pictures, when set.

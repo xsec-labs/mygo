@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // TestAccessKeyShortcuts reads, as VoiceOver does, the keys that press a

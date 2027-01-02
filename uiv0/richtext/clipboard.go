@@ -9,7 +9,7 @@ import (
 	"sync/atomic"
 
 	"github.com/egoist/mygo/transfer"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // Format is the clipboard's format of attributed text copied from an

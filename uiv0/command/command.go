@@ -9,7 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/internal/l10n"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // Item is an app command. ID must be nonempty and unique in a palette;

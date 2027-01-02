@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
+	"github.com/egoist/mygo/uiv0"
+	"github.com/egoist/mygo/uiv0/editor"
 )
 
 func TestGoSnippetCompletion(t *testing.T) {

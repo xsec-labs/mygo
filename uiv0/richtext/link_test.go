@@ -3,7 +3,7 @@ package richtext
 import (
 	"testing"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 func linkTester(t *testing.T, doc *Document, width int) (*ui.Tester, *[]string) {

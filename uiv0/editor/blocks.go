@@ -5,7 +5,7 @@ import (
 	"sort"
 	"strconv"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // Block is an element between the lines of the text, as Zed's blocks: an

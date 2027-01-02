@@ -6,7 +6,7 @@ import (
 	"math"
 	"time"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // NewPlayer returns a player of the composition, for ui.Video to show in

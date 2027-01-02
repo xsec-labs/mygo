@@ -5,7 +5,7 @@
 `ui/markdown` 包在原生 UI 中显示 Markdown，支持 CommonMark、GitHub 的表格、任务列表、删除线和自动链接，以及脚注和数学公式。它针对语言模型逐 token 传入的回复设计：只解析新增文本，尚未写完的语法按预期的最终格式显示，文本平滑淡入。
 
 ```go
-import "github.com/egoist/mygo/ui/markdown"
+import "github.com/egoist/mygo/uiv0/markdown"
 
 // Kept in the app's state, shared by every view.
 app.md = markdown.Options{}

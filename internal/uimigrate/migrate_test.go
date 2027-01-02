@@ -232,7 +232,7 @@ func check(c *ui.Context){w,_:=newWindow();if w.element==nil{w.element=makeEleme
 func TestMigrationNilChecksFollowUISignatures(t *testing.T) {
 	source := `package repro
 
-import "github.com/egoist/mygo/ui"
+import "github.com/egoist/mygo/uiv0"
 
 func decode(data []byte) bool {
 	var b ui.ImageSource
@@ -299,13 +299,13 @@ func TestMigrationDeclaredUIAliases(t *testing.T) {
 	sources := map[string][]byte{
 		"types.go": []byte(`package repro
 
-import "github.com/egoist/mygo/ui"
+import "github.com/egoist/mygo/uiv0"
 
 type E = *ui.Element
 `),
 		"app.go": []byte(`package repro
 
-import "github.com/egoist/mygo/ui"
+import "github.com/egoist/mygo/uiv0"
 
 func shown(c *ui.Context) bool {
 	var e E = ui.Text(c, "hello")

@@ -11,7 +11,7 @@ package mobile
 import (
 	"runtime"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // Look is the design a widget follows.

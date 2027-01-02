@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 const gesturesPage = `<!doctype html><html><body style="margin:0;height:100vh">

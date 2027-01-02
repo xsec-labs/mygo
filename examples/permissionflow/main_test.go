@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/plugins/permissionflow"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // The window lists the permissions with their status, and its buttons ask

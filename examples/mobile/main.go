@@ -27,9 +27,9 @@ import (
 	"github.com/egoist/mygo/plugins/sensors"
 	"github.com/egoist/mygo/plugins/sqlite"
 	"github.com/egoist/mygo/plugins/videoplayer"
-	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/mobile"
-	"github.com/egoist/mygo/ui/netimage"
+	"github.com/egoist/mygo/uiv0"
+	"github.com/egoist/mygo/uiv0/mobile"
+	"github.com/egoist/mygo/uiv0/netimage"
 )
 
 type app struct {

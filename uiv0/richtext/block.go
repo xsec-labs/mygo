@@ -4,7 +4,7 @@ import (
 	"math"
 	"strconv"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // block is an attachment the editor shows as an element of its own: the

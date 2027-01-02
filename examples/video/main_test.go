@@ -7,8 +7,8 @@ import (
 
 	"github.com/egoist/mygo/internal/media/mediatest"
 	"github.com/egoist/mygo/internal/wait"
-	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/video"
+	"github.com/egoist/mygo/uiv0"
+	"github.com/egoist/mygo/uiv0/video"
 )
 
 func TestMain(m *testing.M) { mediatest.Main(m) }

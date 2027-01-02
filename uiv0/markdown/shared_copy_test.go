@@ -3,8 +3,8 @@ package markdown
 import (
 	"testing"
 
-	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown/parser"
+	"github.com/egoist/mygo/uiv0"
+	"github.com/egoist/mygo/uiv0/markdown/parser"
 )
 
 // sharedView builds the issue's document, whose quote a view sharing the

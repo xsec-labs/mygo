@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // landmarksAndLiveRegions shows a region, a search landmark, an article,

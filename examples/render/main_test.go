@@ -5,7 +5,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/plugins/render"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // The promo's scenes draw where they should, and its preview plays it.

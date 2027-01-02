@@ -3,7 +3,7 @@
 着色器根据像素位置、应用每帧传入的值和读取的图像，在 GPU 上计算矩形内每个像素的颜色，可用于绘制动态噪声和渐变、逐像素照亮的纹理，以及横跨窗口的波纹。`ui/shader` 包编译用 Go 语法编写的着色器，支持窗口所用的各种 GPU 渲染器（Metal、Direct3D 11、OpenGL 或 WebGL 2），没有 GPU 渲染器时则由 CPU 绘制。两种方式的渲染效果一致，像素值只会因数值计算的精度限制而略有不同。
 
 ```go
-import "github.com/egoist/mygo/ui/shader"
+import "github.com/egoist/mygo/uiv0/shader"
 
 var waves = shader.MustCompile(`package main
 

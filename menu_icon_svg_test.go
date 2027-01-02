@@ -8,7 +8,7 @@ import (
 	"image/png"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // svgPixels decodes an icon's PNG image.

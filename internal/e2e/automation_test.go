@@ -19,7 +19,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/internal/wait"
 	_ "github.com/egoist/mygo/plugins/automation"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // automationApp is the app TestAutomation and TestAutomationCLI drive

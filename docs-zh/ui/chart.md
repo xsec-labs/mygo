@@ -5,7 +5,7 @@
 `ui/chart` 包不预设图表外观，类似 Web 上的 visx 等无外观图表库，同时提供 Swift Charts 中常见的图表组件：将数据映射到绘图区并选取规整刻度的标度、带坐标轴的绘图区、可像普通元素一样设置样式的数据标记、供 `Draw` 使用的折线、面积和饼图扇区路径、数据堆叠，以及支持指针和键盘操作的选择功能。颜色、尺寸和字体均由你决定。
 
 ```go
-import "github.com/egoist/mygo/ui/chart"
+import "github.com/egoist/mygo/uiv0/chart"
 
 t := c.Theme()
 x := chart.NewBand(app.months...).Padding(0.3, 0.15)

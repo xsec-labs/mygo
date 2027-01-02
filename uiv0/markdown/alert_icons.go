@@ -3,8 +3,8 @@ package markdown
 import (
 	"sync"
 
-	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown/parser"
+	"github.com/egoist/mygo/uiv0"
+	"github.com/egoist/mygo/uiv0/markdown/parser"
 )
 
 // The icons of GitHub's alerts: Octicons' info, light-bulb, report, alert

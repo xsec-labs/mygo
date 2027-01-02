@@ -5,7 +5,7 @@
 `editor.DiffView` 显示两段文本之间的差异，类似 Pierre 的差异视图和代码审查工具：可以并排显示，也可以合并在同一列中；行内改动的词会高亮，更改之间未变的行会折叠，新文本可以就地编辑。两侧各是一个[代码编辑器](code-editor.md)，支持相同的高亮、选区和命令，并且只对视口内的内容排版和绘制。
 
 ```go
-import "github.com/egoist/mygo/ui/editor"
+import "github.com/egoist/mygo/uiv0/editor"
 
 lang := editor.LanguageFor("main.go")
 before, after := editor.NewBuffer(original), editor.NewBuffer(edited)

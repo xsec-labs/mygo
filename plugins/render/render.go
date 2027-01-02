@@ -34,7 +34,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/internal/scene"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // defaultFPS is the frames a second of a Composition that gives none.

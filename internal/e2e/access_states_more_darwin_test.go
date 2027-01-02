@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // TestAccessRoleDescriptionPopupSelected reads, as VoiceOver does, a

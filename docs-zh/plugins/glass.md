@@ -3,7 +3,7 @@
 `glass` 插件在原生 UI 中绘制 macOS 26 及更高版本的 Liquid Glass 材质：下方内容透过玻璃呈现磨砂效果，边缘附近像透过镜片一样弯曲，细边缘带有高光。插件还提供 macOS 的滚动边缘效果，让滚入栏下方的内容逐渐淡出或模糊（[滚动边缘](#滚动边缘)）；也可不使用玻璃，直接均匀模糊下方内容，或沿渐变逐渐减弱模糊（[模糊](#模糊)）。MyGo 通过插件的着色器在 GPU 或 CPU 上绘制这些效果，在 macOS、Windows 和 Linux 上外观一致。插件完全使用 Go 编写，没有 JavaScript 包，也无需调用 `mygo.Use`。`examples/liquid-glass` 展示了合并窗格和交互式按钮，以及位于系统玻璃下方的网页。
 
 ```go
-import "github.com/egoist/mygo/plugins/glass"
+import "github.com/egoist/mygo/plugins/glassv0"
 
 ui.Row(c).Padding(8, 16).Gap(8).Radius(22).Material(glass.Glass{}).Children(func() {
 	ui.Text(c, "On glass")

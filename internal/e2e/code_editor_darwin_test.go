@@ -8,8 +8,8 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
+	"github.com/egoist/mygo/uiv0"
+	"github.com/egoist/mygo/uiv0/editor"
 )
 
 // A text input types the keys it keeps through the real keyDown: path,

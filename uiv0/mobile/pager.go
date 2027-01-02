@@ -1,6 +1,6 @@
 package mobile
 
-import "github.com/egoist/mygo/ui"
+import "github.com/egoist/mygo/uiv0"
 
 // PageState is what page of a PageView shows, kept in the app's state.
 type PageState struct {

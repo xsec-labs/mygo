@@ -3,7 +3,7 @@
 `ui/command` 包在窗口上方显示一个可搜索的应用命令列表。它使用原生 UI（在浏览器中也一样），不需要注册表、后台任务或额外的依赖。
 
 ```go
-import "github.com/egoist/mygo/ui/command"
+import "github.com/egoist/mygo/uiv0/command"
 
 // Keep the state in the app, one per palette and window.
 app.palette = command.State{Label: "Commands"}

@@ -10,7 +10,7 @@
 - Go 中的解码器：`ui.NewGIFDecoder` 和 `ui.NewAPNGDecoder` 在每个系统上播放动画 GIF 和 PNG，没有声音，适合作为需要在各系统上保持一致的背景动画；你自己实现的 `ui.VideoDecoder` 可以播放其他格式。
 
 ```go
-import "github.com/egoist/mygo/ui/video"
+import "github.com/egoist/mygo/uiv0/video"
 
 //go:embed trailer.mp4
 var trailerMP4 []byte

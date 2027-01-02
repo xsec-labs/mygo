@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	_ "github.com/egoist/mygo/locales/zh-Hans"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 func TestRanking(t *testing.T) {

@@ -23,7 +23,7 @@ import (
 	"github.com/egoist/mygo/examples/native-module/modules/motion"
 	"github.com/egoist/mygo/examples/native-module/modules/places"
 	"github.com/egoist/mygo/native"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 type app struct {

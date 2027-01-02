@@ -3,7 +3,7 @@ package markdown
 import (
 	"testing"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // TestCodeBlockTabs indents code with tabs of 4 columns, as the editor

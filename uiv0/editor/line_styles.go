@@ -4,7 +4,7 @@ import (
 	"slices"
 	"sort"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // LineStyle draws a line's text in another font, as a heading's in a

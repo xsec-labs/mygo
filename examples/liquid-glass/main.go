@@ -11,8 +11,8 @@ import (
 	"strings"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/plugins/glass"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/plugins/glassv0"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // The ids of the pages, which are the sidebar's selection.

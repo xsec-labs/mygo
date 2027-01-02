@@ -27,7 +27,7 @@ func TestVetUIJSON(t *testing.T) {
 			"main.go": "package main\nfunc main() {}\n",
 		}},
 		{name: "both checks", files: map[string]string{
-			"main.go":     "package main\nimport \"github.com/egoist/mygo/ui\"\nvar saved ui.Element\nfunc main() {}\n",
+			"main.go":     "package main\nimport \"github.com/egoist/mygo/uiv0\"\nvar saved ui.Element\nfunc main() {}\n",
 			"a/a.go":      badPrintf + selfAssignment,
 			"b/b.go":      badPrintf,
 			"b/b_test.go": "package lib\nimport (\"fmt\"; \"testing\")\nfunc TestExample(t *testing.T) { fmt.Printf(\"%d\", \"test\") }\n",
@@ -36,7 +36,7 @@ func TestVetUIJSON(t *testing.T) {
 			"a/a.go": badPrintf,
 		}, wantGo: []string{"a.go"}},
 		{name: "native UI findings alone", files: map[string]string{
-			"main.go": "package main\nimport \"github.com/egoist/mygo/ui\"\nvar saved ui.Element\nfunc main() {}\n",
+			"main.go": "package main\nimport \"github.com/egoist/mygo/uiv0\"\nvar saved ui.Element\nfunc main() {}\n",
 		}, wantUI: true},
 		{name: "failed build", files: map[string]string{
 			"main.go": "package main\nfunc main() { missing() }\n",
@@ -166,7 +166,7 @@ func TestVetUIPGO(t *testing.T) {
 		t.Skip("compiles programs")
 	}
 	dir := testModule(t, map[string]string{
-		"main.go":      "package main\n\nimport \"github.com/egoist/mygo/ui\"\n\nvar saved ui.Element\n\nfunc main() { _ = saved }\n",
+		"main.go":      "package main\n\nimport \"github.com/egoist/mygo/uiv0\"\n\nvar saved ui.Element\n\nfunc main() { _ = saved }\n",
 		"default.pgo":  "",                                                  // an empty profile is a valid one
 		"util/util.go": "package util\n\nfunc Answer() int { return 42 }\n", // ui is a dependency of main alone
 	})

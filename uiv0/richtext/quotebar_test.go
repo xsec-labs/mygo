@@ -3,7 +3,7 @@ package richtext
 import (
 	"testing"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // The bars of a quotation's paragraphs join as one: rounded at the

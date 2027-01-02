@@ -106,7 +106,7 @@ export const groups: Group[] = [
     text: "What MyGo itself spends on calls, channels, events and custom schemes: decoding, calling, encoding and batching, on the fake backend, without a webview.",
   },
   {
-    pkg: "ui",
+    pkg: "uiv0",
     title: "Native UI",
     text: "Frames of native UI built, laid out, painted and rendered on the CPU; stress scenes changing every frame, and on macOS the GPU drawing them; text areas; lists.",
   },
@@ -114,7 +114,7 @@ export const groups: Group[] = [
   { pkg: "internal/raster", title: "CPU renderer", text: "Scenes drawn into memory, as windows without a GPU draw them." },
   { pkg: "internal/gpu/metal", title: "Metal renderer", text: "Scenes drawn by the GPU on macOS into a texture, waiting for each." },
   { pkg: "internal/svg", title: "SVG", text: "Icons parsed and drawn." },
-  { pkg: "plugins/terminal", title: "Terminal", text: "The terminal plugin taking a program's output, and drawing its view." },
+  { pkg: "plugins/terminalv0", title: "Terminal", text: "The terminal plugin taking a program's output, and drawing its view." },
 ]
 
 /** What the sizes and memory measure, which are not Go benchmarks with comments. */

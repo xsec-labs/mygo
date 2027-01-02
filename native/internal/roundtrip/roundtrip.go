@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/native"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // Echo returns what it is given.

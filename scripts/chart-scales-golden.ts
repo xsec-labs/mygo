@@ -37,7 +37,7 @@ for (const kind of ["log", "symlog"]) {
     }
   }
 }
-const dir = resolve(import.meta.dirname, "../ui/chart/testdata");
+const dir = resolve(import.meta.dirname, "../uiv0/chart/testdata");
 await mkdir(dir, { recursive: true });
 await writeFile(join(dir, "nonlinear_d3.json.gz"), gzipSync(JSON.stringify({ version, cases }) + "\n", { level: 9 }));
 console.log(`${cases.length} cases from d3-scale ${version}`);

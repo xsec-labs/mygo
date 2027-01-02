@@ -10,7 +10,7 @@ import (
 	"github.com/egoist/mygo/audio"
 	"github.com/egoist/mygo/internal/platform"
 	"github.com/egoist/mygo/internal/wait"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // shownNowPlaying waits for the backend to have been told n times and

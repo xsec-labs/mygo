@@ -10,9 +10,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/transfer"
-	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown/parser"
-	"github.com/egoist/mygo/ui/richtext"
+	"github.com/egoist/mygo/uiv0"
+	"github.com/egoist/mygo/uiv0/markdown/parser"
+	"github.com/egoist/mygo/uiv0/richtext"
 )
 
 const (

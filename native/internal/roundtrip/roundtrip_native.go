@@ -15,7 +15,7 @@ import (
 
 	"github.com/egoist/mygo/native"
 	_native "github.com/egoist/mygo/native"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // _module describes the module to the runtime.

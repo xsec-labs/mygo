@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/egoist/mygo/ui/chart"
+	"github.com/egoist/mygo/uiv0/chart"
 )
 
 func TestWaveformHistory(t *testing.T) {

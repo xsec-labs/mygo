@@ -9,7 +9,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/examples/native-module/modules/language"
 	"github.com/egoist/mygo/native"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // Map shows a map, which ui.NativeView places in a window of native UI.
