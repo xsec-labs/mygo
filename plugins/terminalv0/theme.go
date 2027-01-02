@@ -1,8 +1,8 @@
 package terminal
 
 import (
-	"github.com/egoist/mygo/plugins/terminal/internal/vt"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/plugins/terminalv0/internal/vt"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // Theme is the colors of a terminal, which programs may change (OSC 4,

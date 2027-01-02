@@ -5,7 +5,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // Every edit of the editor goes through its document, as one of its steps

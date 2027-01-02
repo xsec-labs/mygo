@@ -89,7 +89,7 @@ jobs:
       - run: go test ./...
       - name: Test without the inspector, as production builds
         if: runner.os == 'Linux'
-        run: go test -tags mygo_noinspector ./ui .
+        run: go test -tags mygo_noinspector ./uiv0 .
       - run: bun run test
       - run: bun run typecheck
       - name: GUI tests
@@ -148,7 +148,7 @@ jobs:
       - run: go test ./...
       - name: Test without the inspector, as production builds
         if: runner.os == 'Linux'
-        run: go test -tags mygo_noinspector ./ui .
+        run: go test -tags mygo_noinspector ./uiv0 .
       - name: GUI tests of native UI
         env:
           MYGO_E2E: 1

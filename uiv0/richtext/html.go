@@ -10,7 +10,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 	xhtml "golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
 )

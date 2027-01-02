@@ -14,7 +14,7 @@ import (
 	"github.com/egoist/mygo/internal/linux"
 	"github.com/egoist/mygo/internal/wait"
 	"github.com/egoist/mygo/transfer"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 func gtkPressSource(t *testing.T, w *mygo.Window) {

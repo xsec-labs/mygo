@@ -30,7 +30,7 @@ import (
 	"github.com/egoist/mygo/internal/tsgen"
 	"github.com/egoist/mygo/internal/wait"
 	"github.com/egoist/mygo/transfer"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 var fb *fake.Backend

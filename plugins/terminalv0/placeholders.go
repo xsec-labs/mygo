@@ -3,8 +3,8 @@ package terminal
 import (
 	"slices"
 
-	"github.com/egoist/mygo/plugins/terminal/internal/vt"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/plugins/terminalv0/internal/vt"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // placeholder is the character of a cell that shows part of an image

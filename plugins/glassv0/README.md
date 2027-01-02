@@ -5,7 +5,7 @@ as macOS 26 and later draw it, on every platform: a material that what is
 under an element shows through, frosted and bent along its edges.
 
 ```go
-import "github.com/egoist/mygo/plugins/glass"
+import "github.com/egoist/mygo/plugins/glassv0"
 
 ui.Row(c).Padding(8, 16).Radius(22).Material(glass.Glass{}).Children(func() {
 	ui.Text(c, "On glass")

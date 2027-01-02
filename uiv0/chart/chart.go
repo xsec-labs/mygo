@@ -26,7 +26,7 @@ package chart
 import (
 	"slices"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // Side is a side of a plot, where an axis goes.

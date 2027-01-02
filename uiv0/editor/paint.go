@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // blinkInterval is how long the caret shows and hides, as Zed's.

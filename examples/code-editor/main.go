@@ -15,8 +15,8 @@ import (
 	"unicode"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
+	"github.com/egoist/mygo/uiv0"
+	"github.com/egoist/mygo/uiv0/editor"
 )
 
 // file is a file of the example: its text as it was, and the buffer and

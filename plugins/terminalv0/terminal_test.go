@@ -17,9 +17,9 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/egoist/mygo/plugins/terminal/internal/vt"
+	"github.com/egoist/mygo/plugins/terminalv0/internal/vt"
 	"github.com/egoist/mygo/transfer"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 	"golang.org/x/image/font/gofont/gomono"
 	"golang.org/x/image/font/gofont/gomonobold"
 

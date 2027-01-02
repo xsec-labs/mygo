@@ -13,8 +13,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
+	"github.com/egoist/mygo/uiv0"
+	"github.com/egoist/mygo/uiv0/markdown"
 )
 
 type message struct {

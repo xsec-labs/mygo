@@ -48,9 +48,9 @@ func TestMetalBlur(t *testing.T) {
 // they are.
 func TestMetalLibrary(t *testing.T) {
 	if gpu.SourceSum(metal.EffectSource(metalSource)) != metalSum {
-		t.Error("glass.metal or the Metal renderer's effect.metal changed since shaders_darwin.go was generated: run go generate ./plugins/glass on macOS")
+		t.Error("glass.metal or the Metal renderer's effect.metal changed since shaders_darwin.go was generated: run go generate ./plugins/glassv0 on macOS")
 	}
 	if gpu.SourceSum(metal.EffectSource(blurMetalSource)) != blurMetalSum {
-		t.Error("blur.metal or the Metal renderer's effect.metal changed since shaders_darwin.go was generated: run go generate ./plugins/glass on macOS")
+		t.Error("blur.metal or the Metal renderer's effect.metal changed since shaders_darwin.go was generated: run go generate ./plugins/glassv0 on macOS")
 	}
 }

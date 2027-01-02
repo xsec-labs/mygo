@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/internal/wait"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // A loaded image is a button that OnImage handles, by the pointer and the

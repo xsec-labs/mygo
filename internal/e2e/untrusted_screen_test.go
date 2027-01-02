@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // untrustedScreenView shows an untrusted page in a window of native UI.

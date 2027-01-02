@@ -6,8 +6,8 @@ import (
 	"math/rand/v2"
 	"time"
 
-	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/chart"
+	"github.com/egoist/mygo/uiv0"
+	"github.com/egoist/mygo/uiv0/chart"
 )
 
 // The chart demo's data: visits of a site by month, from two sources, and

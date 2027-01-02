@@ -6,8 +6,8 @@ import (
 	"runtime"
 	"sync"
 
-	"github.com/egoist/mygo/plugins/terminal/internal/library"
-	"github.com/egoist/mygo/plugins/terminal/internal/vt"
+	"github.com/egoist/mygo/plugins/terminalv0/internal/library"
+	"github.com/egoist/mygo/plugins/terminalv0/internal/vt"
 )
 
 //go:generate go run ./internal/libbuild

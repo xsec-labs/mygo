@@ -7,7 +7,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/internal/diff"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // checkHunks checks that hunks turn old's lines into new's.

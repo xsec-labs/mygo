@@ -5,7 +5,7 @@ import (
 	"math"
 
 	"github.com/egoist/mygo/internal/shaderir"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // Uniform is a uniform variable of a shader, found by its name once

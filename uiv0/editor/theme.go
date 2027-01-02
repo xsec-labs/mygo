@@ -2,7 +2,7 @@ package editor
 
 import (
 	"github.com/egoist/mygo/internal/gamut"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // Theme colors editors and diffs. Colors left zero take

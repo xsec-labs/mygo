@@ -6,7 +6,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/internal/text"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // Reveal is how Stream shows text as it comes: rather than in the bursts

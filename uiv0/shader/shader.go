@@ -54,7 +54,7 @@ import (
 	"github.com/egoist/mygo/internal/shader"
 	"github.com/egoist/mygo/internal/shaderir"
 	"github.com/egoist/mygo/internal/shaderir/interp"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // Shader is a compiled shader, which draws in any window, from any

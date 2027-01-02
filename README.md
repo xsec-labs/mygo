@@ -31,6 +31,20 @@ here has been sent upstream yet.
 | `WebViewOptions.Untrusted`: web views for pages the app does not trust | xSecDesktop task T-02, commit `cf7ecd0` | issue [egoist/mygo#729](https://github.com/egoist/mygo/issues/729) |
 | `markdown/parser`: `Document.Set` keeps no copy per append | xSecDesktop task T-01b, commit `607aad7` | none filed |
 | `ui.MenuItem.Icon` and `Letter`: icons and one-key choice in context menus | xSecDesktop session and project menus | none filed |
+| `uiv0`, `plugins/terminalv0`, `plugins/glassv0`: the old UI engine in its own directories | xSecDesktop's move to MyGo 1.0 | not for upstream |
+
+### The old UI engine: `uiv0`
+
+*Motivation.* MyGo 1.0 replaced the UI engine, and xSecDesktop's interface is
+written for the one before it. The fork keeps that engine under its own import
+paths, so upstream's `ui/` can be merged without touching it and xSecDesktop
+imports the same paths whichever upstream the branch is based on.
+
+*Change.* `ui/` is now `uiv0/`, `plugins/terminal` is `plugins/terminalv0`
+and `plugins/glass` is `plugins/glassv0`. Package names (`ui`, `terminal`,
+`glass`) and code are unchanged. Documentation pages stay under `docs/`, and
+prose that names a file as `ui/...` means `uiv0/...`. `mygo create` without a
+checkout of this fork still fetches upstream MyGo, which has no `uiv0`.
 
 ### Untrusted web views (T-02)
 
@@ -71,8 +85,8 @@ test a 390 KB reply held 1.5 GB of heap.
 
 *Change.* `Set` appends a new string to the document's own buffer, which grows
 by doubling; more of the same string (`src[:n]` of a growing `n`) is still
-copied nowhere. Files: `ui/markdown/parser/document.go`,
-`ui/markdown/parser/stream_test.go`.
+copied nowhere. Files: `uiv0/markdown/parser/document.go`,
+`uiv0/markdown/parser/stream_test.go`.
 
 ### Menu icons and letters
 
@@ -102,7 +116,7 @@ upstream work comes along. Before moving the pin, run `go build`, `go vet` for
 darwin, linux and windows, the `js/wasm` build and tests listed in
 `.github/workflows/ci.yml`, and `go test -race`. On the baseline `9c69cf8`,
 `go test -race` already fails `TestEvalLateReply` (a data race in
-`Page.EvalContext`) and, in `ui`, `TestDiffFrameAllocs` (its allocation counts
+`Page.EvalContext`) and, in `uiv0`, `TestDiffFrameAllocs` (its allocation counts
 assume no race detector); both fail the same way without our changes.
 
 ---

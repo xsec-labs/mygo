@@ -106,7 +106,7 @@ export const groups: Group[] = [
     text: "What MyGo itself spends on calls, channels, events and custom schemes: decoding, calling, encoding and batching, on the fake backend, without a webview.",
   },
   {
-    pkg: "ui",
+    pkg: "uiv0",
     title: "Native UI",
     text: "Frames of native UI built, laid out, painted and rendered on the CPU; stress scenes changing every frame, and on macOS the GPU drawing them; text areas; lists.",
   },

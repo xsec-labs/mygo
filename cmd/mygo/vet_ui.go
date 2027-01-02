@@ -87,7 +87,7 @@ func runVetUI(args []string) error {
 	})
 	failures := 0
 	for _, pkg := range packages {
-		if pkg.ImportPath == "github.com/egoist/mygo/ui" {
+		if pkg.ImportPath == "github.com/egoist/mygo/uiv0" {
 			continue
 		}
 		var files []*ast.File

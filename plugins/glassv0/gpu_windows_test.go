@@ -30,9 +30,9 @@ func TestDirect3D(t *testing.T) {
 // glass.hlsl and blur.hlsl and the renderer's head and tail as they are.
 func TestBytecode(t *testing.T) {
 	if gpu.SourceSum(d3d11.EffectSource(hlslSource)) != hlslSum {
-		t.Error("glass.hlsl or the Direct3D renderer's effect.hlsl changed since shaders_windows.go was generated: run go generate ./plugins/glass on Windows")
+		t.Error("glass.hlsl or the Direct3D renderer's effect.hlsl changed since shaders_windows.go was generated: run go generate ./plugins/glassv0 on Windows")
 	}
 	if gpu.SourceSum(d3d11.EffectSource(blurHLSLSource)) != blurHLSLSum {
-		t.Error("blur.hlsl or the Direct3D renderer's effect.hlsl changed since shaders_windows.go was generated: run go generate ./plugins/glass on Windows")
+		t.Error("blur.hlsl or the Direct3D renderer's effect.hlsl changed since shaders_windows.go was generated: run go generate ./plugins/glassv0 on Windows")
 	}
 }

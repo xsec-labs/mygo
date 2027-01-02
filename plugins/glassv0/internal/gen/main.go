@@ -4,7 +4,7 @@
 // so that renderers start without compiling them: the Metal libraries on
 // macOS, with Xcode's metal tools, into shaders_darwin.go, and the
 // Direct3D bytecode on Windows, with the system's d3dcompiler_47.dll, into
-// shaders_windows.go. Run it on each: go generate ./plugins/glass
+// shaders_windows.go. Run it on each: go generate ./plugins/glassv0
 package main
 
 import (

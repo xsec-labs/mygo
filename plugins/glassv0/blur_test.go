@@ -7,7 +7,7 @@ import (
 
 	"github.com/egoist/mygo/internal/raster"
 	"github.com/egoist/mygo/internal/scene"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // TestBlurLevels checks that a varying blur's levels add up to its most,

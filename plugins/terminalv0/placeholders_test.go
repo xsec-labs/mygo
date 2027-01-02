@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/egoist/mygo/plugins/terminal/internal/vt"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/plugins/terminalv0/internal/vt"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // halves returns the Kitty graphics sequence that transmits a w×h image,

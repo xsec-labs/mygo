@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/internal/shaderir"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // Uniforms take numbers of any of Go's kinds, alone, in slices and in

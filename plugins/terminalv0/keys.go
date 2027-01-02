@@ -3,8 +3,8 @@ package terminal
 import (
 	"unicode"
 
-	"github.com/egoist/mygo/plugins/terminal/internal/vt"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/plugins/terminalv0/internal/vt"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // keys maps MyGo's keys to Ghostty's, and to the character they type

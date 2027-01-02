@@ -19,7 +19,7 @@ import (
 	"math"
 	"time"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // Glass is Liquid Glass, a ui.Material: Element.Material fills an element

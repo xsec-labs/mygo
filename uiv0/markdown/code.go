@@ -4,8 +4,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/internal/l10n"
-	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/editor"
+	"github.com/egoist/mygo/uiv0"
+	"github.com/egoist/mygo/uiv0/editor"
 )
 
 // CodeBlockView is a code block as Options.CodeBlock and Options.Code build

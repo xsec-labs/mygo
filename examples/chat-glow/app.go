@@ -7,8 +7,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/shader"
+	"github.com/egoist/mygo/uiv0"
+	"github.com/egoist/mygo/uiv0/shader"
 )
 
 const (

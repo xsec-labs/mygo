@@ -4,7 +4,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 func llm(b *testing.B) string {

@@ -7,8 +7,8 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/transfer"
-	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/markdown"
+	"github.com/egoist/mygo/uiv0"
+	"github.com/egoist/mygo/uiv0/markdown"
 )
 
 // dump writes the paragraphs of t, their styles and runs, to compare.

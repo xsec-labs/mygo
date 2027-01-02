@@ -4,7 +4,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/internal/l10n"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // The parts of an editor around its text: its find bar, its go to line

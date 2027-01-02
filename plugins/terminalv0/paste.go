@@ -10,7 +10,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/egoist/mygo/plugins/terminal/internal/vt"
+	"github.com/egoist/mygo/plugins/terminalv0/internal/vt"
 	"github.com/egoist/mygo/transfer"
 )
 

@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/plugins/game"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // inPlay returns a world in play, without enemies coming for a while.

@@ -4,14 +4,14 @@
 // the CLI and the terminal package, and ghostty_themes.go, the themes that
 // Ghostty ships:
 //
-//	go generate ./plugins/terminal
+//	go generate ./plugins/terminalv0
 //
 // With -themes, it only writes the themes, which needs no Zig.
 //
-// The files go into plugins/terminal/build, to publish as the assets of the
+// The files go into plugins/terminalv0/build, to publish as the assets of the
 // release libghostty-vt-<commit>, which mygo-plugin.json points at:
 //
-//	gh release create libghostty-vt-<commit> plugins/terminal/build/* --latest=false ...
+//	gh release create libghostty-vt-<commit> plugins/terminalv0/build/* --latest=false ...
 //
 // macOS's libraries are linked by Apple's linker when Xcode is installed,
 // which the build of Ghostty prefers, so build them on a Mac.

@@ -6,7 +6,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/transfer"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // sample is a text of every kind of paragraph and run.

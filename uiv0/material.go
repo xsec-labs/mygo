@@ -9,7 +9,7 @@ import (
 
 // Material is what Element.Material fills an element with in place of a
 // background: a look a package paints, as the glass plugin's Liquid Glass
-// (github.com/egoist/mygo/plugins/glass).
+// (github.com/egoist/mygo/plugins/glassv0).
 type Material interface {
 	// PaintMaterial paints the material over box, rounded by radii, in
 	// DIPs, under the element's border and children.

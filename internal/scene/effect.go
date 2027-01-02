@@ -6,7 +6,7 @@ import (
 )
 
 // Effect is a kind of drawing that a package outside the renderers
-// defines, as the official plugins do (plugins/glass): a fragment shader
+// defines, as the official plugins do (plugins/glassv0): a fragment shader
 // for each GPU renderer, drawn with a pipeline of its own, and its twin
 // for the CPU renderer, which must compute the same colors. An effect
 // paints the shape of its OpEffect (Rect rounded by Radii) from its

@@ -1,7 +1,7 @@
 package richtext
 
 import (
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 	"math/rand/v2"
 	"strings"
 	"testing"

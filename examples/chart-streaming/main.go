@@ -9,8 +9,8 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/chart"
+	"github.com/egoist/mygo/uiv0"
+	"github.com/egoist/mygo/uiv0/chart"
 )
 
 const samples = 15000

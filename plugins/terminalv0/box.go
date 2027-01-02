@@ -3,7 +3,7 @@ package terminal
 import (
 	"math"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // Characters of box drawing, blocks and Powerline's separators are drawn

@@ -9,9 +9,9 @@ import (
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/internal/l10n"
-	"github.com/egoist/mygo/plugins/terminal/internal/vt"
+	"github.com/egoist/mygo/plugins/terminalv0/internal/vt"
 	"github.com/egoist/mygo/transfer"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // View shows the terminal in a window of native UI, and takes its keyboard
