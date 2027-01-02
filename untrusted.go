@@ -120,7 +120,7 @@ func isUntrustedMessage(m message) bool {
 // PostUntrusted sends text to the page of a web view made with
 // WebViewOptions.Untrusted, where the listeners of xsecHost hear it.
 func (p *Page) PostUntrusted(text string) error {
-	if p.w.untrusted == nil {
+	if p.w.isolated == nil {
 		return errors.New("mygo: the page is not untrusted")
 	}
 	b, err := json.Marshal(text)
@@ -134,7 +134,7 @@ func (p *Page) PostUntrusted(text string) error {
 
 // UntrustedStats returns the counts of an untrusted page's messages.
 func (p *Page) UntrustedStats() (UntrustedStats, error) {
-	u := p.w.untrusted
+	u := p.w.isolated
 	if u == nil {
 		return UntrustedStats{}, errors.New("mygo: the page is not untrusted")
 	}
@@ -146,7 +146,7 @@ func (p *Page) UntrustedStats() (UntrustedStats, error) {
 // DOM-ready note. It runs on the main thread and does nothing else with the
 // text but count it and queue it: no decoding, no goroutine per message.
 func (w *Window) handleUntrustedMessage(msg string) {
-	u := w.untrusted
+	u := w.isolated
 	switch {
 	case u.offSite.Load():
 		// The page left its origin: whatever runs there got the secret with

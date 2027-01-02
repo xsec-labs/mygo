@@ -449,9 +449,6 @@ type node struct {
 	depth      int
 	// track is the ScrollState of a scroll container (TrackScroll).
 	track *ScrollState
-	// wheelMods are the modifier combinations the element asked to take
-	// the wheel with (Wheeled): bit m for the combination m.
-	wheelMods uint16
 	// cols and rows are the tracks of a grid.
 	cols, rows []Track
 
@@ -464,10 +461,16 @@ type node struct {
 	// as its layout attaches it (AttachedOrigin).
 	originAttached bool
 
-	world scene.Affine
+	// wheelMods are the modifier combinations the element asked to take
+	// the wheel with (Wheeled): bit m for the combination m.
+	wheelMods uint16
+	world     scene.Affine
 	// content is how its content changes (ContentTransition), when set.
 	content    ContentTransition
 	contentSet bool
+	// disabledFocus lets a disabled element keep the keyboard focus
+	// (DisabledFocusable).
+	disabledFocus bool
 	// pose is where AnimatePose moves it, as poseAnim says, when poseSet;
 	// poseM and poseFade are where it shows now. reposed tells, in a frame
 	// that only paints, that its pose moved.
@@ -516,10 +519,13 @@ type node struct {
 	borderC     Color
 	borderStyle BorderStyle
 	radius      [4]float32
-	shadows     []shadow
-	material    Material
-	effect      Effect
-	effecting   bool
+	// dragSlop is how far the pointer moves pressing the element before it
+	// drags it, 0 for the default (DragThreshold).
+	dragSlop  float32
+	shadows   []shadow
+	material  Material
+	effect    Effect
+	effecting bool
 	// cache keeps the element's layer while what it paints is the same
 	// (Cache).
 	cache layerKeeper
@@ -631,12 +637,6 @@ type node struct {
 	// tipDelay is how long the pointer rests on the element before its tip
 	// shows, 0 for the default, -1 for no wait (TooltipDelay).
 	tipDelay time.Duration
-	// dragSlop is how far the pointer moves pressing the element before it
-	// drags it, 0 for the default (DragThreshold).
-	dragSlop float32
-	// disabledFocus lets a disabled element keep the keyboard focus
-	// (DisabledFocusable).
-	disabledFocus bool
 	// highlighted is set on the option of a select the pointer or the
 	// arrows are on, and keepOpen on an item of a menu that leaves the
 	// menu open as it is chosen (KeepOpen). focusHighlights marks an
@@ -822,7 +822,7 @@ type node struct {
 	// whichever child it is on, rather than in one more line of most of
 	// them. A reference is sixteen bytes where a pointer was, so what grew
 	// here is padded out to the next line.
-	_ [3]uint32
+	_ [1]uint32
 }
 
 // measure is the height of an element at a width (naturalHeight).

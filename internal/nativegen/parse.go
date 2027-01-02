@@ -21,7 +21,7 @@ import (
 const (
 	nativePath = "github.com/egoist/mygo/native"
 	mygoPath   = "github.com/egoist/mygo"
-	uiPath     = "github.com/egoist/mygo/ui"
+	uiPath     = "github.com/egoist/mygo/uiv0"
 )
 
 // Diag is a problem with the Go side of a module, at a line of it.
@@ -307,6 +307,8 @@ func importPath(f *ast.File, name string) string {
 			local = imp.Name.Name
 		} else if path == mygoPath {
 			local = "mygo"
+		} else if path == uiPath {
+			local = "ui" // the package of uiv0
 		}
 		if local == name {
 			return path

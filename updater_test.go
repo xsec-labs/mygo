@@ -728,7 +728,9 @@ func TestUpdaterSource(t *testing.T) {
 	if up, err := checkUpdate(ctx, src, key, "1.1.9", false); err == nil {
 		t.Errorf("an unsigned update was offered: %+v", up)
 	}
+	// The fork checks the signature bound to the version and target.
 	src.m.Signature = base64.StdEncoding.EncodeToString(make([]byte, 64))
+	src.m.Bound = src.m.Signature
 	up, err = checkUpdate(ctx, src, key, "1.1.9", false)
 	if err != nil || up == nil {
 		t.Fatalf("checkUpdate = %+v, %v", up, err)

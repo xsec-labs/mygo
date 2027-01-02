@@ -88,22 +88,23 @@ except on macOS (below): give the items of a submenu other letters than
 those of the menus above it. Give no letter to an action that can't be
 undone.
 
-Icons and letters differ by platform:
+Only the system's menus take letters: the menus MyGo draws in the window
+(`PopoverMenu`, and every menu of a window that draws them) ignore them.
+Letters differ by platform:
 
 - **macOS** gives the item a key equivalent without modifiers, and an item
   with a submenu none, so a submenu's letter neither shows nor works. While
   a submenu is open, AppKit still takes the letters of the menus above it,
   and chooses their item.
-- **Windows** draws the icon in the menus MyGo draws on Windows 11, and gives
-  Windows 10's own items a bitmap; an input method is off while the menu
-  shows, so that it takes no letter.
+- **Windows** turns an input method off while a menu with letters shows, so
+  that it takes no letter.
 - **Linux** draws the items of a menu with icons or letters itself, which also
   show their shortcuts, as those of other Linux menus don't.
-- **Browsers** draw both in the menu of the page, which takes the letters
+- **Browsers** show the letters in the menu of the page, which takes those
   pressed while it shows.
 
 Menus of apps that give no item an icon or a letter stay as they were, and
-`mygo.Menu`, the application menu, window menus and trays have neither.
+`mygo.Menu`, the application menu, window menus and trays take no letters.
 
 ## Which element
 

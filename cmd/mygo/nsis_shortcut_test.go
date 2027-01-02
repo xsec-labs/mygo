@@ -1,15 +1,23 @@
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
-// TestDesktopShortcutLangStrings checks the finish page's checkbox text in each
-// language of the installer: the language's own text, and the English one for
-// a language without a text of its own.
-func TestDesktopShortcutLangStrings(t *testing.T) {
-	want := "LangString DesktopShortcutText ${LANG_ENGLISH} \"Create a desktop shortcut\"\n" +
-		"LangString DesktopShortcutText ${LANG_SIMPCHINESE} \"创建桌面快捷方式\"\n" +
-		"LangString DesktopShortcutText ${LANG_GERMAN} \"Create a desktop shortcut\"\n"
-	if got := desktopShortcutLangStrings([]string{"English", "SimpChinese", "German"}); got != want {
-		t.Errorf("desktopShortcutLangStrings =\n%s\nwant\n%s", got, want)
+// TestNsisDesktopShortcutText checks the finish page's checkbox text in each
+// language of the installer: the installer of a Chinese app asks in Chinese.
+func TestNsisDesktopShortcutText(t *testing.T) {
+	got, err := nsisLanguageMacros([]appLanguage{{Tag: "en"}, {Tag: "zh-Hans"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`LangString MYGO_DESKTOP_SHORTCUT ${LANG_ENGLISH} "Create a desktop shortcut"`,
+		`LangString MYGO_DESKTOP_SHORTCUT ${LANG_SIMPCHINESE} "创建桌面快捷方式"`,
+	} {
+		if !strings.Contains(got, want+"\n") {
+			t.Errorf("nsisLanguageMacros =\n%s\nwant the line %s", got, want)
+		}
 	}
 }

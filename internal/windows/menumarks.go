@@ -26,7 +26,6 @@ const (
 
 var (
 	procImmAssociateContext = imm32.NewProc("ImmAssociateContext")
-	procGetFocus            = user32.NewProc("GetFocus")
 )
 
 // menuMarks takes the letters of popup menus' items.

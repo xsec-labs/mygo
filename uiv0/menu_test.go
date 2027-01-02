@@ -352,10 +352,7 @@ func TestMenuAndContextMenuOfOneElement(t *testing.T) {
 }
 
 func TestContextMenuIconsAndLetters(t *testing.T) {
-	icon, err := ParseSVG([]byte(`<svg viewBox="0 0 24 24" fill="#f00"><rect width="12" height="24"/></svg>`))
-	if err != nil {
-		t.Fatal(err)
-	}
+	icon := testMenuIcon{&platform.MenuIcon{PNG: menuIconPNG(t, color.NRGBA{A: 255}), Template: true}}
 	var chosen []string
 	view := func(c *context) {
 		row := coreRow(c).Padding(8).Children(func() { coreText(c, "Report.pdf") })
@@ -392,11 +389,8 @@ func TestContextMenuIconsAndLetters(t *testing.T) {
 			t.Errorf("%s: icon %v, letter %q, %v; want %v, %q", label, icon, letter, err, want.icon, want.letter)
 		}
 	}
-	// The icon's coverage, whatever its color: the left half of the square.
-	mask := tt.h.menu.Items[1].Icon
-	row := mask.Mask[mask.W*(mask.H/2):]
-	if mask.Size != 16 || row[mask.W/4] != 255 || row[mask.W*3/4] != 0 {
-		t.Errorf("icon of %d DIPs, %d×%d: %d at a quarter, %d at three", mask.Size, mask.W, mask.H, row[mask.W/4], row[mask.W*3/4])
+	if got := tt.h.menu.Items[1].Icon; got != icon.p {
+		t.Errorf("the menu shows Rename with the icon %p, want %p", got, icon.p)
 	}
 	press := func(letters ...rune) {
 		t.Helper()

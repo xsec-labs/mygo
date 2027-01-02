@@ -895,6 +895,7 @@ func (t *Tester) ChooseMenuItem(path ...string) error {
 	}
 	choose(found.ID)
 	t.settle()
+	return nil
 }
 
 // MenuItemMarks returns whether the item of the context menu shown at path,
@@ -928,6 +929,7 @@ func (t *Tester) PressMenuLetter(r rune) error {
 	if t.h.menu == nil {
 		return fmt.Errorf("ui: no context menu is shown")
 	}
+	_, choose := t.currentMenu()
 	it := t.h.menuOpen.ItemForLetter(r)
 	if it == nil {
 		return fmt.Errorf("ui: no item takes the letter %q", r)
@@ -936,7 +938,8 @@ func (t *Tester) PressMenuLetter(r rune) error {
 		t.h.menuOpen = it.Submenu
 		return nil
 	}
-	t.choose(it.ID)
+	choose(it.ID)
+	t.settle()
 	return nil
 }
 

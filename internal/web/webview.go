@@ -419,6 +419,24 @@ func (v *webView) DroppedFiles() []string { return nil }
 // Print does nothing: the browser prints the app's window, not a frame.
 func (v *webView) Print() {}
 
+// CaptureState: the page cannot see into the frame, so it tells of no
+// capture and mutes none.
+func (v *webView) CaptureState(platform.CaptureKind) platform.CaptureState {
+	return platform.CaptureNone
+}
+func (v *webView) SetCaptureState(platform.CaptureKind, platform.CaptureState) {}
+
+// What else a browser keeps to itself about a frame, as window's methods say.
+func (v *webView) ProcessID() int                       { return 0 }
+func (v *webView) GPUProcessID() int                    { return 0 }
+func (v *webView) IsAudible() bool                      { return false }
+func (v *webView) SetAudioMuted(bool)                   {}
+func (v *webView) IsAudioMuted() bool                   { return false }
+func (v *webView) TogglePictureInPicture()              {}
+func (v *webView) PictureInPictureActive(cb func(bool)) { cb(false) }
+func (v *webView) SessionState() []byte                 { return nil }
+func (v *webView) RestoreSessionState([]byte) bool      { return false }
+
 // Focus gives the view the keyboard.
 func (v *webView) Focus() {
 	if !v.closed {

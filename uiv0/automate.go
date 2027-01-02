@@ -26,11 +26,11 @@ type Automation struct{ h *windowHost }
 // ErrAutomationClosed is returned once the window has closed.
 var ErrAutomationClosed = errors.New("mygo: the window has closed")
 
-// automated holds the windows showing a View, by their *mygo.Window. A
+// liveAutomations holds the windows showing a View, by their *mygo.Window. A
 // list rather than a map: a window or two, and it costs apps no code.
 var (
-	automatedMu sync.Mutex
-	automated   []automatedWindow
+	liveAutomationsMu sync.Mutex
+	liveAutomations   []automatedWindow
 )
 
 type automatedWindow struct {
@@ -39,15 +39,15 @@ type automatedWindow struct {
 }
 
 func automate(window any, h *windowHost) {
-	automatedMu.Lock()
-	defer automatedMu.Unlock()
-	automated = append(automated, automatedWindow{window, h})
+	liveAutomationsMu.Lock()
+	defer liveAutomationsMu.Unlock()
+	liveAutomations = append(liveAutomations, automatedWindow{window, h})
 }
 
 func unautomate(window any) {
-	automatedMu.Lock()
-	defer automatedMu.Unlock()
-	automated = slices.DeleteFunc(automated, func(w automatedWindow) bool { return w.window == window })
+	liveAutomationsMu.Lock()
+	defer liveAutomationsMu.Unlock()
+	liveAutomations = slices.DeleteFunc(liveAutomations, func(w automatedWindow) bool { return w.window == window })
 }
 
 // Automate returns the Automation of window, the *mygo.Window showing a
@@ -56,9 +56,9 @@ func Automate(window any) (*Automation, bool) {
 	if window == nil {
 		return nil, false
 	}
-	automatedMu.Lock()
-	defer automatedMu.Unlock()
-	for _, w := range automated {
+	liveAutomationsMu.Lock()
+	defer liveAutomationsMu.Unlock()
+	for _, w := range liveAutomations {
 		if w.window == window {
 			return &Automation{h: w.host}, true
 		}
@@ -69,10 +69,10 @@ func Automate(window any) (*Automation, bool) {
 // AutomatedWindows lists the open windows that show a View, as the
 // *mygo.Window values they were made with.
 func AutomatedWindows() []any {
-	automatedMu.Lock()
-	defer automatedMu.Unlock()
+	liveAutomationsMu.Lock()
+	defer liveAutomationsMu.Unlock()
 	var out []any
-	for _, w := range automated {
+	for _, w := range liveAutomations {
 		out = append(out, w.window)
 	}
 	return out

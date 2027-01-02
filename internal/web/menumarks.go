@@ -3,21 +3,17 @@
 package web
 
 import (
-	"encoding/base64"
 	"slices"
 	"syscall/js"
 
 	"github.com/egoist/mygo/internal/platform"
 )
 
-// iconCSS shows an item's icon.
-const iconCSS = `.mygo-menu-item>.icon{flex:none;width:16px;height:16px;margin-right:-8px;
--webkit-mask-size:100% 100%;mask-size:100% 100%}`
-
-// menuMarks shows the icons of menu items and takes their letters.
+// menuMarks shows the letters of menu items and takes them. Browsers show no
+// icons.
 type menuMarks interface {
-	// row adds the icon and the letter of it, an item of m, to its row.
-	row(row js.Value, m *platform.Menu, it *platform.MenuItem)
+	// row adds the letter of it to its row.
+	row(row js.Value, it *platform.MenuItem)
 	// press takes a key pressed while the menus of p show.
 	press(p *popup, e js.Value, choose func(int))
 }
@@ -28,37 +24,9 @@ func (b *Backend) EnableMenuMarks() {
 	}
 }
 
-type webMarks struct {
-	styled bool
-}
+type webMarks struct{}
 
-func (k *webMarks) row(row js.Value, m *platform.Menu, it *platform.MenuItem) {
-	doc := js.Global().Get("document")
-	if !k.styled {
-		k.styled = true
-		style := doc.Call("createElement", "style")
-		style.Set("textContent", iconCSS)
-		doc.Get("head").Call("appendChild", style)
-	}
-	if m.HasIcons() && !it.Heading() {
-		icon := doc.Call("createElement", "span")
-		icon.Set("className", "icon")
-		icon.Call("setAttribute", "aria-hidden", "true")
-		if it.Icon != nil {
-			url := "url(data:image/png;base64," + base64.StdEncoding.EncodeToString(it.Icon.PNG) + ")"
-			st := icon.Get("style")
-			if it.Icon.Template {
-				// Its coverage, filled with the color of the item's text.
-				st.Set("backgroundColor", "currentColor")
-				st.Set("webkitMaskImage", url)
-				st.Set("maskImage", url)
-			} else {
-				st.Set("backgroundImage", url)
-				st.Set("backgroundSize", "contain")
-			}
-		}
-		row.Call("insertBefore", icon, row.Get("firstChild"))
-	}
+func (k *webMarks) row(row js.Value, it *platform.MenuItem) {
 	if it.Letter == 0 || it.Accelerator != "" {
 		return
 	}
@@ -67,7 +35,7 @@ func (k *webMarks) row(row js.Value, m *platform.Menu, it *platform.MenuItem) {
 		row.Get("lastChild").Set("textContent", string(it.Letter))
 		return
 	}
-	letter := doc.Call("createElement", "span")
+	letter := js.Global().Get("document").Call("createElement", "span")
 	letter.Set("className", "accel")
 	letter.Set("textContent", string(it.Letter))
 	row.Call("insertBefore", letter, row.Get("lastChild"))

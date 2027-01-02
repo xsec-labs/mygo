@@ -419,7 +419,7 @@ func writeDeltas(spec deltaRunSpec) ([]string, error) {
 	// it unpacks hold the app of an earlier version, whose executable an
 	// antivirus holds under quarantine when it reads it from %TEMP%, failing
 	// the read and with it that version's delta.
-	work, err := os.MkdirTemp(stage, ".delta-")
+	work, err := os.MkdirTemp(spec.stage, ".delta-")
 	if err != nil {
 		return nil, err
 	}

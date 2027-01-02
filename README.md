@@ -25,15 +25,16 @@ This is [xsec-labs/mygo](https://github.com/xsec-labs/mygo), a fork of
 [egoist/mygo](https://github.com/egoist/mygo) for xSecDesktop. The branch
 `xsec/main` is upstream commit `9c69cf829ece` (`fix(terminal): ignore momentum
 scrolling for zoom (#709)`) plus the fork's own changes since, the ones below
-among them.
-xSecDesktop pins a commit of `xsec/main` through a `replace` directive. Nothing
+among them. `xsec/next` is `xsec/main` with upstream's last 0.x commit
+(`f94f6f9d7`, branch `v0`) merged in, for xSecDesktop's test releases.
+xSecDesktop pins a commit of either through a `replace` directive. Nothing
 here has been sent upstream yet.
 
 | Change | Source | Upstream |
 | --- | --- | --- |
 | `WebViewOptions.Untrusted`: web views for pages the app does not trust | xSecDesktop task T-02, commit `cf7ecd0` | issue [egoist/mygo#729](https://github.com/egoist/mygo/issues/729) |
 | `markdown/parser`: `Document.Set` keeps no copy per append | xSecDesktop task T-01b, commit `607aad7` | none filed |
-| `ui.MenuItem.Icon` and `Letter`: icons and one-key choice in context menus | xSecDesktop session and project menus | none filed |
+| `ui.MenuItem.Letter`: one-key choice in context menus | xSecDesktop session and project menus | none filed |
 | `uiv0`, `plugins/terminalv0`, `plugins/glassv0`: the old UI engine in its own directories | xSecDesktop's move to MyGo 1.0 | not for upstream |
 
 ### The old UI engine: `uiv0`
@@ -91,23 +92,21 @@ by doubling; more of the same string (`src[:n]` of a growing `n`) is still
 copied nowhere. Files: `uiv0/markdown/parser/document.go`,
 `uiv0/markdown/parser/stream_test.go`.
 
-### Menu icons and letters
+### Menu letters
 
-*Motivation.* xSecDesktop's session and project menus show an icon by each
-action and take a letter for the common ones, which upstream's context menus
-cannot do.
+*Motivation.* xSecDesktop's session and project menus take a letter for the
+common actions, which upstream's context menus cannot do.
 
-*Change.* `ui.MenuItem.Icon` and `ui.MenuItem.Letter`, and on `ui.Tester`
-`MenuItemMarks` and `PressMenuLetter`; the platform backends draw and take
-them only in apps that use them. See [context menu](docs/ui/context-menu.md).
+*Change.* `ui.MenuItem.Letter`, and on `ui.Tester` `MenuItemMarks` and
+`PressMenuLetter`; the platform backends take letters only in apps that use
+them. See [context menu](docs/ui/context-menu.md). The icons of those menus
+are upstream's (`ui.MenuItem.Icon` of a `mygo.MenuIcon`); the fork only keeps
+their room by the items without one, and draws the letters.
 
-*Limits.* Verified by tests and screenshots on Linux (WebKitGTK, X11), in
-Chromium, on macOS 27.2.1 (arm64) and on Windows 11 (26100), with keys
-injected rather than typed. Windows 10's own items were tried on Windows 11
-(Wine shows their icons black). Not tried: a real Windows 10, a letter in a
-submenu opened with a real mouse on Windows, and an input method composing.
-On macOS, an open submenu does not keep the letters of the menus above it from
-choosing their items.
+*Limits.* Only the system's menus take letters, not the menus MyGo draws in
+the window (`PopoverMenu`). On macOS, an open submenu does not keep the
+letters of the menus above it from choosing their items. Since the move to
+upstream's icons, only Linux was tried with a real menu.
 
 ### Maintaining the fork
 

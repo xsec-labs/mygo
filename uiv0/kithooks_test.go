@@ -7,7 +7,7 @@ import (
 	"github.com/egoist/mygo/internal/platform"
 )
 
-func TestTooltipDelay(t *testing.T) {
+func TestElementTooltipDelay(t *testing.T) {
 	tt, now := clockTester(func(c *context) {
 		coreColumn(c).Padding(40).Gap(20).Children(func() {
 			coreButton(c, "Fast").Label("fast").TooltipDelay(300 * time.Millisecond).Tooltip("Fast tip")
@@ -198,8 +198,8 @@ func TestDisabledFocusableTextInput(t *testing.T) {
 	}
 }
 
-// The reason a control is off shows as a tip, by the pointer and by the
-// keyboard focus; a Disabled control shows none.
+// The reason a control is off shows as a tip, by the pointer and, for a
+// DisabledFocusable one, by the keyboard focus.
 func TestDisabledFocusableTooltip(t *testing.T) {
 	tt, now := clockTester(func(c *context) {
 		coreColumn(c).Padding(40).Gap(20).Children(func() {
@@ -218,8 +218,8 @@ func TestDisabledFocusableTooltip(t *testing.T) {
 	l, _ := tt.Find("load")
 	tt.Move(l.X+l.W/2, l.Y+l.H/2)
 	tick(time.Second)
-	if tt.HasText("Cannot load") {
-		t.Error("a Disabled button shows its tip")
+	if !tt.HasText("Cannot load") {
+		t.Error("no tip when the pointer rests on a Disabled button")
 	}
 	tt.Move(290, 290)
 	tick(time.Second)

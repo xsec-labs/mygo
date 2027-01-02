@@ -3,6 +3,9 @@
 package e2e
 
 import (
+	"bytes"
+	"image"
+	"image/png"
 	"slices"
 	"testing"
 
@@ -14,12 +17,19 @@ import (
 // AppKit takes the letter of a menu item as its key equivalent without
 // modifiers, the hidden twin's of an item with a shortcut too.
 func TestMenuLettersAreKeyEquivalents(t *testing.T) {
-	icon := &platform.MenuIcon{W: 32, H: 32, Mask: slices.Repeat([]byte{255}, 32*32), Size: 16}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewNRGBA(image.Rect(0, 0, 32, 32))); err != nil {
+		t.Fatal(err)
+	}
+	icon, err := mygo.NewMenuIcon(buf.Bytes(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
 	item := func(id int, label string, letter rune) *platform.MenuItem {
 		return &platform.MenuItem{ID: id, Label: label, Letter: letter, Enabled: true, Visible: true}
 	}
 	rename, off, open, share := item(1, "Rename", 'R'), item(2, "Off", 'O'), item(3, "Open", 'O'), item(4, "Share", 'S')
-	rename.Icon = icon
+	rename.Icon = icon.PlatformMenuIcon()
 	off.Enabled = false
 	share.Accelerator = "CmdOrCtrl+Shift+S"
 	m := &platform.Menu{Items: []*platform.MenuItem{rename, off, open, share}}

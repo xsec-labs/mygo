@@ -214,7 +214,7 @@ func TestPangoGrayGlyphsAreMasks(t *testing.T) {
 		// count the drawn ones: a test that draws nothing must fail.
 		drawn := 0
 		for id := uint32(1); id < 400; id++ {
-			b := e.draw(f, id, 1, 0, false)
+			b := e.draw(f, id, 1, 0, false, false)
 			if b.color {
 				t.Fatalf("%s glyph %d is drawn as a color bitmap with grayscale text", family, id)
 			}
@@ -247,7 +247,7 @@ func TestPangoDisabledAntialiasStays(t *testing.T) {
 	}
 	drawn := 0
 	for id := uint32(1); id < 400; id++ {
-		b := e.draw(f, id, 1, 0, false)
+		b := e.draw(f, id, 1, 0, false, false)
 		if b.color {
 			t.Fatalf("glyph %d is drawn as a color bitmap", id)
 		}

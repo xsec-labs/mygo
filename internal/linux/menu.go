@@ -242,7 +242,7 @@ func buildMenu(shell ptr, m *platform.Menu, accel ptr, owner, windowID int, bar 
 	// shortcut, else their letter, at the end (menumarks.go).
 	var marks, ends menuMarks
 	column := false
-	if theBackend.marks != nil && windowID != 0 && accel == 0 && !bar {
+	if windowID != 0 && accel == 0 && !bar && theBackend.marks != nil {
 		marks = theBackend.marks
 		column = m.HasIcons()
 		if column || slices.ContainsFunc(m.Items, func(it *platform.MenuItem) bool { return it.Letter != 0 }) {

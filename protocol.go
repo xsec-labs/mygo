@@ -187,12 +187,13 @@ func serveScheme(win *Window, h http.Handler, req *platform.SchemeRequest) {
 // CORS headers for those origins, which handlers may still override, and
 // reports whether the request is a preflight it answered. Pages of other
 // sites get no CORS headers, unless the window trusts them
-// (PageOptions.TrustedOrigins). A page made with WebViewOptions.Untrusted
-// gets none: its origin is a custom scheme too, and would otherwise read the
-// app's frontend and the other plugins' files like the app's own pages.
+// (PageOptions.TrustedOrigins). An untrusted page, as one made with
+// WebViewOptions.Untrusted, gets none (isTrusted): its origin is a custom
+// scheme too, and would otherwise read the app's frontend and the other
+// plugins' files like the app's own pages.
 func allowCORS(win *Window, header http.Header, r *http.Request) (preflight bool) {
 	origin := r.Header.Get("Origin")
-	if win.untrusted != nil || origin == "" || origin == "null" || !win.isTrusted(appOrigin(origin)) {
+	if origin == "" || origin == "null" || !win.isTrusted(appOrigin(origin)) {
 		return false
 	}
 	header.Set("Access-Control-Allow-Origin", origin)
@@ -405,7 +406,7 @@ or build it with <code>mygo build</code>, which embeds <code>frontendDist</code>
 }
 
 func (h *windowHandler) SchemeDownload(rawURL string) {
-	if u := h.w.untrusted; u != nil {
+	if u := h.w.isolated; u != nil {
 		// The handler would serve the file for nothing; DownloadStarted
 		// decides, so an untrusted page's download is not started here.
 		if len(h.w.onWillDownload.snapshot()) == 0 {

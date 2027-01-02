@@ -96,7 +96,7 @@ func openAutomated(t *testing.T, app *automatedApp) (*Automation, *surface.Conn)
 	return a, conn
 }
 
-func within(t *testing.T) gocontext.Context {
+func automationContext(t *testing.T) gocontext.Context {
 	ctx, cancel := gocontext.WithTimeout(gocontext.Background(), 10*time.Second)
 	t.Cleanup(cancel)
 	return ctx
@@ -122,7 +122,7 @@ func nodeCenter(n AutomationNode) (float64, float64) {
 func TestAutomationClicksWhatTheTreeShows(t *testing.T) {
 	app := &automatedApp{}
 	a, _ := openAutomated(t, app)
-	ctx := within(t)
+	ctx := automationContext(t)
 
 	s, err := a.Wait(ctx, func(s AutomationSnapshot) bool { return s.has("Count: 0") })
 	if err != nil {
@@ -162,7 +162,7 @@ func TestAutomationClicksWhatTheTreeShows(t *testing.T) {
 func TestAutomationTypesChineseThroughTheFocusedInput(t *testing.T) {
 	app := &automatedApp{}
 	a, _ := openAutomated(t, app)
-	ctx := within(t)
+	ctx := automationContext(t)
 
 	s, err := a.Snapshot(ctx)
 	if err != nil {
@@ -200,7 +200,7 @@ func TestAutomationTypesChineseThroughTheFocusedInput(t *testing.T) {
 func TestAutomationKeysReachTheFocusedElement(t *testing.T) {
 	app := &automatedApp{}
 	a, _ := openAutomated(t, app)
-	ctx := within(t)
+	ctx := automationContext(t)
 
 	s, _ := a.Snapshot(ctx)
 	box, ok := s.find("checkbox", "I agree")
@@ -260,7 +260,7 @@ func TestAutomationCallerThatGaveUpLeavesNoWatchBehind(t *testing.T) {
 
 func TestAutomationEndsWhenTheWindowCloses(t *testing.T) {
 	a, conn := openAutomated(t, &automatedApp{})
-	ctx := within(t)
+	ctx := automationContext(t)
 	waited := make(chan error, 1)
 	go func() {
 		_, err := a.Wait(ctx, func(s AutomationSnapshot) bool { return s.has("never shown") })
@@ -288,7 +288,7 @@ func TestAutomationEndsWhenTheWindowCloses(t *testing.T) {
 
 func TestAutomationRejectsUnknownInput(t *testing.T) {
 	a, _ := openAutomated(t, &automatedApp{})
-	ctx := within(t)
+	ctx := automationContext(t)
 	if err := a.Inject(ctx, AutomationInput{Kind: "teleport"}); err == nil || !strings.Contains(err.Error(), "teleport") {
 		t.Errorf("unknown kind: %v", err)
 	}

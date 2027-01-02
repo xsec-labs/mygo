@@ -51,7 +51,7 @@ type Backend struct {
 	source string
 	mac    bool
 	funcs  []js.Func
-	// marks shows the icons and takes the letters of menu items, once an
+	// marks shows and takes the letters of menu items, once an
 	// app gives one (platform.MenuMarker).
 	marks menuMarks
 }

@@ -15,7 +15,11 @@ import (
 // pressed while it is open chooses the item of the letter, in the innermost
 // menu open.
 func TestContextMenuIconsAndLetters(t *testing.T) {
-	icon, err := ui.ParseSVG([]byte(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8"/></svg>`))
+	svg, err := ui.ParseSVG([]byte(`<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="8"/></svg>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	icon, err := mygo.NewMenuIconSVG(svg, true)
 	if err != nil {
 		t.Fatal(err)
 	}

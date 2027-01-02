@@ -45,16 +45,16 @@ func (h *windowHandler) PermissionRequested(kinds []string, origin string) bool 
 	h.w.mu.Lock()
 	fn := h.w.permissionHandler
 	h.w.mu.Unlock()
-	if h.w.untrusted != nil && slices.Contains(kinds, permissionScreen) {
+	if h.w.isolated != nil && slices.Contains(kinds, permissionScreen) {
 		// Capturing the screen is the user's pick in the system's picker, not
 		// something an app can grant to a third party's page.
-		h.w.untrusted.stats.blocked.Add(1)
+		h.w.isolated.stats.blocked.Add(1)
 		return false
 	}
 	if fn == nil {
-		if h.w.untrusted != nil {
+		if h.w.isolated != nil {
 			// Never the origin's trust: the page is a third party's.
-			h.w.untrusted.stats.blocked.Add(1)
+			h.w.isolated.stats.blocked.Add(1)
 			return false
 		}
 		return h.w.isTrusted(origin)

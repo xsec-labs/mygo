@@ -208,7 +208,7 @@ func (p *popup) open(m *platform.Menu, x, y float64, level int, choose func(int)
 		}
 		row.Call("appendChild", accel)
 		if p.b.marks != nil {
-			p.b.marks.row(row, m, it)
+			p.b.marks.row(row, it)
 		}
 		el.Call("appendChild", row)
 		enter := func() {

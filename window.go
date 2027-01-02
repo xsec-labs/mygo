@@ -407,9 +407,10 @@ type Window struct {
 	// start: the bridge, the preferences and the preload script. Main
 	// thread only.
 	userScripts []platform.UserScript
-	// untrusted is set for the page of a web view made with
-	// WebViewOptions.Untrusted (see untrusted.go).
-	untrusted *untrustedState
+	// isolated is set for the page of a web view made with
+	// WebViewOptions.Untrusted, which gets no bridge (see untrusted.go).
+	// Such a page is untrusted too (PageOptions.Untrusted).
+	isolated *untrustedState
 	// secret starts every message of the bridge in this window's pages.
 	// Only the bridge knows it, so messages posted from elsewhere (an
 	// iframe of another origin) are ignored.
@@ -2232,7 +2233,7 @@ func (w *Window) enqueue(msg message, event bool) {
 	if w.content {
 		return
 	}
-	if w.untrusted != nil && !isUntrustedMessage(msg) {
+	if w.isolated != nil && !isUntrustedMessage(msg) {
 		// Events, replies and everything else the bridge sends stay out of
 		// an untrusted page.
 		return
@@ -2531,7 +2532,7 @@ func (h *windowHandler) WillNavigate(nav platform.Navigation) bool {
 		})
 		return false
 	}
-	if u := h.w.untrusted; u != nil && nav.IsMainFrame {
+	if u := h.w.isolated; u != nil && nav.IsMainFrame {
 		// The pinned origin is policy; OnWillNavigate may only narrow it.
 		if !u.willNavigate(nav.URL) {
 			return false
@@ -2618,7 +2619,7 @@ func (h *windowHandler) TitleChanged(title string) {
 	}
 	e := &TitleEvent{Title: title}
 	fire1(&h.w.onPageTitleUpdated, e)
-	if h.w.untrusted != nil {
+	if h.w.isolated != nil {
 		// A web view's page shares the title of its window: a third
 		// party's page does not get to set it.
 		return

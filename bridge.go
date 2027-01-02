@@ -306,14 +306,14 @@ const maxUntrustedMessage = 4 << 10
 // handleMessage routes a message posted by the page bridge. It runs on the
 // main thread.
 func (w *Window) handleMessage(msg string) {
-	if w.untrusted && len(msg) > maxUntrustedMessage {
-		return // what the bridge posts is smaller
+	if w.untrusted && w.isolated == nil && len(msg) > maxUntrustedMessage {
+		return // what the bridge posts is smaller; isolated pages have their own limit
 	}
 	msg, ok := strings.CutPrefix(msg, w.secret)
 	if !ok {
 		return // not from the bridge
 	}
-	if w.untrusted != nil {
+	if w.isolated != nil {
 		w.handleUntrustedMessage(msg)
 		return
 	}

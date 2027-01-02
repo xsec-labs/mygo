@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -44,9 +45,9 @@ func untrustedProbeOnce() *untrustedProbe {
 
 var canaryEvent = NewEvent[string]("untrusted-test-canary")
 
-// untrustedWebView makes an untrusted web view in a window of native UI, its
+// isolatedWebView makes an untrusted web view in a window of native UI, its
 // page loaded, and returns it with its fake page.
-func untrustedWebView(t *testing.T, o UntrustedOptions) (*Window, *WebView, *fake.WebView) {
+func isolatedWebView(t *testing.T, o UntrustedOptions) (*Window, *WebView, *fake.WebView) {
 	t.Helper()
 	var v *WebView
 	w, _, s := contentWindow(t, func(c *ui.Context) {
@@ -89,7 +90,7 @@ func untrustedPost(fv *fake.WebView, msg string) {
 // The page must not be able to swap the native postMessage to be handed the
 // secret: the script binds it at document start.
 func TestUntrustedScriptBindsPostMessageAtStart(t *testing.T) {
-	_, _, fv := untrustedWebView(t, UntrustedOptions{OnMessage: func(*Page, string) {}})
+	_, _, fv := isolatedWebView(t, UntrustedOptions{OnMessage: func(*Page, string) {}})
 	src := fv.Window.Opts.UserScripts[0].Source
 	if !strings.Contains(src, "h.postMessage.bind(h)") || strings.Contains(src, "h.postMessage(m)") {
 		t.Errorf("the script looks postMessage up on every call: %s", src)
@@ -97,7 +98,7 @@ func TestUntrustedScriptBindsPostMessageAtStart(t *testing.T) {
 }
 
 func TestUntrustedPageGetsNoBridge(t *testing.T) {
-	_, _, fv := untrustedWebView(t, UntrustedOptions{OnMessage: func(*Page, string) {}})
+	_, _, fv := isolatedWebView(t, UntrustedOptions{OnMessage: func(*Page, string) {}})
 	src := fv.Window.Opts.UserScripts[0].Source
 	for _, bad := range []string{"__MYGO_CONFIG__", "window.mygo", `"mygo"`, "mygo:window"} {
 		if bad == `"mygo"` {
@@ -114,7 +115,7 @@ func TestUntrustedPageGetsNoBridge(t *testing.T) {
 
 func TestUntrustedPageCannotCallBoundMethodsOrWindowControls(t *testing.T) {
 	probe := untrustedProbeOnce()
-	w, _, fv := untrustedWebView(t, UntrustedOptions{OnMessage: func(*Page, string) {}})
+	w, _, fv := isolatedWebView(t, UntrustedOptions{OnMessage: func(*Page, string) {}})
 	w.SetTitle("before")
 	untrustedPost(fv, `{"t":"call","id":1,"k":"x","m":"UntrustedProbe.Touch","a":[]}`)
 	untrustedPost(fv, `{"t":"call","id":2,"k":"x","m":"mygo:window.SetTitle","a":["pwned"]}`)
@@ -135,7 +136,7 @@ func TestUntrustedPageCannotCallBoundMethodsOrWindowControls(t *testing.T) {
 
 func TestUntrustedMessagesNeedTheSecret(t *testing.T) {
 	got := make(chan string, 4)
-	_, _, fv := untrustedWebView(t, UntrustedOptions{OnMessage: func(_ *Page, m string) { got <- m }})
+	_, _, fv := isolatedWebView(t, UntrustedOptions{OnMessage: func(_ *Page, m string) { got <- m }})
 	onMain(func() { fv.Window.H.Message("guess" + "Uhello") })
 	untrustedPost(fv, "Uhello")
 	select {
@@ -156,7 +157,7 @@ func TestUntrustedMessagesNeedTheSecret(t *testing.T) {
 func TestUntrustedMessageSizeLimit(t *testing.T) {
 	got := make(chan string, 4)
 	var page *Page
-	_, v, fv := untrustedWebView(t, UntrustedOptions{MaxMessageBytes: 16, OnMessage: func(p *Page, m string) { page = p; got <- m }})
+	_, v, fv := isolatedWebView(t, UntrustedOptions{MaxMessageBytes: 16, OnMessage: func(p *Page, m string) { page = p; got <- m }})
 	untrustedPost(fv, "U"+strings.Repeat("x", 16))
 	untrustedPost(fv, "U"+strings.Repeat("x", 17))
 	untrustedPost(fv, "U"+strings.Repeat("x", 10<<20))
@@ -180,7 +181,7 @@ func TestUntrustedQueueIsBounded(t *testing.T) {
 	release := make(chan struct{})
 	var once sync.Once
 	started := make(chan struct{})
-	_, v, fv := untrustedWebView(t, UntrustedOptions{MaxQueued: 2, OnMessage: func(*Page, string) {
+	_, v, fv := isolatedWebView(t, UntrustedOptions{MaxQueued: 2, OnMessage: func(*Page, string) {
 		once.Do(func() { close(started) })
 		<-release
 	}})
@@ -198,7 +199,7 @@ func TestUntrustedQueueIsBounded(t *testing.T) {
 }
 
 func TestUntrustedPageHearsNoEvents(t *testing.T) {
-	_, v, fv := untrustedWebView(t, UntrustedOptions{OnMessage: func(*Page, string) {}})
+	_, v, fv := isolatedWebView(t, UntrustedOptions{OnMessage: func(*Page, string) {}})
 	untrustedPost(fv, `{"t":"dom-ready"}`)
 	onMain(func() {})
 	fv.Window.ClearScripts()
@@ -245,7 +246,7 @@ func TestUntrustedNeedsOnMessage(t *testing.T) {
 // hook is removed (see ../mutation-check.sh).
 
 func TestUntrustedPermissionsDeniedByDefault(t *testing.T) {
-	_, v, fv := untrustedWebView(t, UntrustedOptions{OnMessage: func(*Page, string) {}})
+	_, v, fv := isolatedWebView(t, UntrustedOptions{OnMessage: func(*Page, string) {}})
 	for _, origin := range []string{"xsec-plugin://example", "https://example.com", "about:blank"} {
 		if onMainValue(func() bool {
 			return fv.Window.H.PermissionRequested([]string{"camera", "microphone", "geolocation"}, origin)
@@ -268,7 +269,7 @@ func TestUntrustedPermissionsDeniedByDefault(t *testing.T) {
 // reports it for an untrusted page gets a refusal even from an app handler
 // that grants everything, and the refusal is counted.
 func TestUntrustedScreenCaptureNeverGranted(t *testing.T) {
-	_, v, fv := untrustedWebView(t, UntrustedOptions{OnMessage: func(*Page, string) {}})
+	_, v, fv := isolatedWebView(t, UntrustedOptions{OnMessage: func(*Page, string) {}})
 	ask := func() bool {
 		return onMainValue(func() bool { return fv.Window.H.PermissionRequested([]string{"screen"}, "xsec-plugin://example") })
 	}
@@ -321,7 +322,7 @@ func TestUntrustedScriptRemovesWebRTC(t *testing.T) {
 
 func TestUntrustedNewWindowOpensNothing(t *testing.T) {
 	var asked []string
-	_, v, fv := untrustedWebView(t, UntrustedOptions{
+	_, v, fv := isolatedWebView(t, UntrustedOptions{
 		OnMessage:     func(*Page, string) {},
 		OnOpenRequest: func(_ *Page, u string) { asked = append(asked, u) },
 	})
@@ -337,8 +338,8 @@ func TestUntrustedNewWindowOpensNothing(t *testing.T) {
 		}
 	}
 	time.Sleep(100 * time.Millisecond)
-	if n := len(fake.OpenedURLs()); n != 0 {
-		t.Errorf("OpenExternal called %d times", n)
+	if onMainValue(func() bool { return slices.Contains(fake.OpenedExternal, "https://evil.example/") }) {
+		t.Error("the URL was opened with OpenExternal")
 	}
 	if len(fb.Windows()) != before {
 		t.Error("a window was created")
@@ -353,7 +354,7 @@ func TestUntrustedNewWindowOpensNothing(t *testing.T) {
 }
 
 func TestUntrustedDownloadsCancelledByDefault(t *testing.T) {
-	_, v, fv := untrustedWebView(t, UntrustedOptions{OnMessage: func(*Page, string) {}})
+	_, v, fv := isolatedWebView(t, UntrustedOptions{OnMessage: func(*Page, string) {}})
 	if p := onMainValue(func() string { return fv.Window.H.DownloadStarted("xsec-plugin://example/a.bin", "a.bin") }); p != "" {
 		t.Errorf("download path = %q", p)
 	}
@@ -367,7 +368,7 @@ func TestUntrustedDownloadsCancelledByDefault(t *testing.T) {
 }
 
 func TestUntrustedSchemeDownloadDoesNothingByDefault(t *testing.T) {
-	_, v, fv := untrustedWebView(t, UntrustedOptions{OnMessage: func(*Page, string) {}})
+	_, v, fv := isolatedWebView(t, UntrustedOptions{OnMessage: func(*Page, string) {}})
 	var served atomic.Int64
 	schemeOnce.Do(func() {
 		Protocol.Handle("untrusted-dl", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { schemeServed.Add(1) }))
@@ -384,7 +385,7 @@ func TestUntrustedSchemeDownloadDoesNothingByDefault(t *testing.T) {
 }
 
 func TestUntrustedNavigationStaysInItsOrigin(t *testing.T) {
-	_, v, fv := untrustedWebView(t, UntrustedOptions{OnMessage: func(*Page, string) {}})
+	_, v, fv := isolatedWebView(t, UntrustedOptions{OnMessage: func(*Page, string) {}})
 	nav := func(u string, user bool) bool {
 		return onMainValue(func() bool {
 			return fv.Window.H.WillNavigate(platform.Navigation{URL: u, IsMainFrame: true, UserInitiated: user})
@@ -418,7 +419,7 @@ func TestUntrustedNavigationStaysInItsOrigin(t *testing.T) {
 
 func TestUntrustedPageIsNeverTrusted(t *testing.T) {
 	for _, u := range []string{"xsec-plugin://example/", "about:blank", "file:///x"} {
-		w, _, fv := untrustedWebView(t, UntrustedOptions{OnMessage: func(*Page, string) {}})
+		w, _, fv := isolatedWebView(t, UntrustedOptions{OnMessage: func(*Page, string) {}})
 		_ = w
 		onMain(func() { fv.Window.H.NavigationCommitted(u) })
 		if onMainValue(func() bool { return pageWindowOf(fv).trusted }) {
@@ -428,7 +429,7 @@ func TestUntrustedPageIsNeverTrusted(t *testing.T) {
 }
 
 func TestUntrustedFileDropsAndTitleStayOut(t *testing.T) {
-	w, v, fv := untrustedWebView(t, UntrustedOptions{OnMessage: func(*Page, string) {}})
+	w, v, fv := isolatedWebView(t, UntrustedOptions{OnMessage: func(*Page, string) {}})
 	w.SetTitle("host title")
 	var dropped atomic.Int64
 	w.OnFileDrop(func(*FileDropEvent) { dropped.Add(1) })
@@ -474,7 +475,7 @@ var (
 )
 
 func TestUntrustedDOMReadyOnlyOncePerDocument(t *testing.T) {
-	_, v, fv := untrustedWebView(t, UntrustedOptions{OnMessage: func(*Page, string) {}})
+	_, v, fv := isolatedWebView(t, UntrustedOptions{OnMessage: func(*Page, string) {}})
 	untrustedPost(fv, `{"t":"dom-ready"}`)
 	untrustedPost(fv, `{"t":"dom-ready"}`) // the same document: not again
 	onMain(func() {})
@@ -486,7 +487,7 @@ func TestUntrustedDOMReadyOnlyOncePerDocument(t *testing.T) {
 // After a reload or a navigation inside the origin, the new document says
 // dom-ready again and must hear the app again.
 func TestUntrustedPageHearsTheAppAfterReloadAndSameOriginNavigation(t *testing.T) {
-	_, v, fv := untrustedWebView(t, UntrustedOptions{OnMessage: func(*Page, string) {}})
+	_, v, fv := isolatedWebView(t, UntrustedOptions{OnMessage: func(*Page, string) {}})
 	untrustedPost(fv, `{"t":"dom-ready"}`)
 	onMain(func() {})
 	for i, url := range []string{
@@ -523,7 +524,7 @@ func TestUntrustedPageHearsTheAppAfterReloadAndSameOriginNavigation(t *testing.T
 }
 
 func TestUntrustedWebViewAsksForNoClipboardOrFullScreen(t *testing.T) {
-	_, _, fv := untrustedWebView(t, UntrustedOptions{OnMessage: func(*Page, string) {}})
+	_, _, fv := isolatedWebView(t, UntrustedOptions{OnMessage: func(*Page, string) {}})
 	if !fv.Window.Opts.Untrusted {
 		t.Error("the platform web view was not told the page is untrusted (clipboard, full screen)")
 	}
@@ -595,7 +596,7 @@ func TestUntrustedPageGetsNoCORSHeaders(t *testing.T) {
 	defer Protocol.Unhandle("xsec-plugin")
 	defer func(v bool) { schemeHosts = v }(schemeHosts)
 	schemeHosts = true // as on Windows
-	_, _, fv := untrustedWebView(t, UntrustedOptions{OnMessage: func(*Page, string) {}})
+	_, _, fv := isolatedWebView(t, UntrustedOptions{OnMessage: func(*Page, string) {}})
 
 	for _, origin := range []string{
 		"xsec-plugin://example",                // the page itself

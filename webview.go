@@ -230,8 +230,8 @@ func (w *Window) destroyWebView() {
 		return
 	}
 	n.web.Close()
-	if w.untrusted != nil {
-		w.untrusted.close()
+	if w.isolated != nil {
+		w.isolated.close()
 	}
 	w.native = nil
 	w.destroyed.Store(true)

@@ -1275,6 +1275,7 @@ func (rt *engine) repaintFrame(w, h, scale float32) {
 	rt.insp.repainted(time.Since(start))
 	rt.host.present(&rt.scene)
 	rt.stats.lap(phasePresent)
+	rt.host.framed() // automation waits for frames painted again too
 	rt.text.EndFrame()
 	rt.next()
 	rt.stats.end(rt)

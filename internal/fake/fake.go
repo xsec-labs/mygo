@@ -1360,27 +1360,11 @@ func (c clipboard) Close() {
 
 type shell struct{}
 
-// OpenedExternal are the URLs OpenExternal was given. Main thread only;
-// OpenedURLs is safe from any.
+// OpenedExternal are the URLs OpenExternal was given. Main thread only.
 var OpenedExternal []string
 
-var (
-	openedMu sync.Mutex
-	opened   []string
-)
-
-// OpenedURLs returns the URLs OpenExternal was given.
-func OpenedURLs() []string {
-	openedMu.Lock()
-	defer openedMu.Unlock()
-	return append([]string(nil), opened...)
-}
-
 func (shell) OpenExternal(u string) error {
-	openedMu.Lock()
-	opened = append(opened, u)
 	OpenedExternal = append(OpenedExternal, u)
-	openedMu.Unlock()
 	return nil
 }
 func (shell) OpenPath(string) error   { return nil }

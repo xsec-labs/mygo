@@ -45,7 +45,7 @@ func markItem(b *Backend, menu, item id, m *platform.Menu, it *platform.MenuItem
 		return
 	}
 	// The shortcut shows; a hidden twin of the item takes the letter.
-	twin := b.buildItem(&platform.MenuItem{ID: it.ID, Label: it.Label, Role: it.Role, Enabled: it.Enabled}, owner)
+	twin := b.buildItem(&platform.MenuItem{ID: it.ID, Label: it.Label, Role: it.Role, Enabled: it.Enabled}, owner, menuMetrics{})
 	send(twin, "setKeyEquivalent:", uintptr(key))
 	send(twin, "setKeyEquivalentModifierMask:", 0)
 	send(twin, "setHidden:", 1)
