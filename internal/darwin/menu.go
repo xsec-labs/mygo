@@ -105,6 +105,9 @@ func (b *Backend) buildMenu(m *platform.Menu, title string, owner int) id {
 		}
 		item := b.buildItem(it, owner)
 		send(menu, "addItem:", uintptr(item))
+		if b.markItem != nil {
+			b.markItem(b, menu, item, m, it, owner)
+		}
 		if it.Role == "zoomIn" {
 			// Also accept Cmd+= (no shift) like other macOS apps.
 			alt := b.buildItem(&platform.MenuItem{ID: it.ID, Label: it.Label, Role: it.Role, Accelerator: "CmdOrCtrl+=", Enabled: it.Enabled}, owner)

@@ -50,9 +50,12 @@ type headless struct {
 	told, announced []string
 	// menu is the context menu shown, at menuAt, and chosen takes its
 	// choice.
-	menu   *platform.Menu
-	menuAt [2]float32
-	chosen func(id int)
+	menu *platform.Menu
+	// menuOpen is the innermost menu open, menu or a submenu a letter
+	// opened.
+	menuOpen *platform.Menu
+	menuAt   [2]float32
+	chosen   func(id int)
 	// hz is the display's refresh rate; hidden tells that nothing of the
 	// window shows.
 	hz     float32
@@ -193,6 +196,7 @@ func (h *headless) keepAccess(t *platform.AccessTree) {
 
 func (h *headless) popupMenu(m *platform.Menu, x, y float32, chosen func(int)) {
 	h.menu, h.menuAt, h.chosen = m, [2]float32{x, y}, chosen
+	h.menuOpen = m
 }
 func (h *headless) placeWebViews(views []placedWebView) {
 	h.webViews = append(h.webViews[:0], views...)
@@ -596,10 +600,58 @@ func (t *Tester) ChooseMenuItem(path ...string) error {
 	if found.Type == platform.MenuItemSubmenu {
 		return fmt.Errorf("ui: %q opens a submenu", strings.Join(path, " > "))
 	}
+	t.choose(found.ID)
+	return nil
+}
+
+// choose takes the item id of the menu shown, which closes.
+func (t *Tester) choose(id int) {
 	chosen := t.h.chosen
 	t.h.menu, t.h.chosen = nil, nil
-	chosen(found.ID)
+	chosen(id)
 	t.settle()
+}
+
+// MenuItemMarks returns whether the item of the context menu shown at path,
+// as ChooseMenuItem takes it, has an icon, and its letter, 0 for none.
+func (t *Tester) MenuItemMarks(path ...string) (icon bool, letter rune, err error) {
+	m := t.h.menu
+	var found *platform.MenuItem
+	for _, label := range path {
+		found = nil
+		if m != nil {
+			if i := slices.IndexFunc(m.Items, func(it *platform.MenuItem) bool {
+				return it.Label == label && it.Type != platform.MenuItemSeparator
+			}); i >= 0 {
+				found, m = m.Items[i], m.Items[i].Submenu
+			}
+		}
+		if found == nil {
+			break
+		}
+	}
+	if found == nil {
+		return false, 0, fmt.Errorf("ui: the context menu has no item %q", strings.Join(path, " > "))
+	}
+	return found.Icon != nil, found.Letter, nil
+}
+
+// PressMenuLetter presses a letter in the context menu shown, as the user
+// does: it chooses the item with that letter, or opens its submenu, which
+// the next press goes to. It fails when no item takes the letter.
+func (t *Tester) PressMenuLetter(r rune) error {
+	if t.h.menu == nil {
+		return fmt.Errorf("ui: no context menu is shown")
+	}
+	it := t.h.menuOpen.ItemForLetter(r)
+	if it == nil {
+		return fmt.Errorf("ui: no item takes the letter %q", r)
+	}
+	if it.Submenu != nil {
+		t.h.menuOpen = it.Submenu
+		return nil
+	}
+	t.choose(it.ID)
 	return nil
 }
 

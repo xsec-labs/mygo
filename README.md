@@ -21,7 +21,8 @@ Sponsored by:
 This is [xsec-labs/mygo](https://github.com/xsec-labs/mygo), a fork of
 [egoist/mygo](https://github.com/egoist/mygo) for xSecDesktop. The branch
 `xsec/main` is upstream commit `9c69cf829ece` (`fix(terminal): ignore momentum
-scrolling for zoom (#709)`) plus the two changes below, and nothing else.
+scrolling for zoom (#709)`) plus the fork's own changes since, the ones below
+among them.
 xSecDesktop pins a commit of `xsec/main` through a `replace` directive. Nothing
 here has been sent upstream yet.
 
@@ -29,6 +30,7 @@ here has been sent upstream yet.
 | --- | --- | --- |
 | `WebViewOptions.Untrusted`: web views for pages the app does not trust | xSecDesktop task T-02, commit `cf7ecd0` | issue [egoist/mygo#729](https://github.com/egoist/mygo/issues/729) |
 | `markdown/parser`: `Document.Set` keeps no copy per append | xSecDesktop task T-01b, commit `607aad7` | none filed |
+| `ui.MenuItem.Icon` and `Letter`: icons and one-key choice in context menus | xSecDesktop session and project menus | none filed |
 
 ### Untrusted web views (T-02)
 
@@ -72,10 +74,28 @@ by doubling; more of the same string (`src[:n]` of a growing `n`) is still
 copied nowhere. Files: `ui/markdown/parser/document.go`,
 `ui/markdown/parser/stream_test.go`.
 
+### Menu icons and letters
+
+*Motivation.* xSecDesktop's session and project menus show an icon by each
+action and take a letter for the common ones, which upstream's context menus
+cannot do.
+
+*Change.* `ui.MenuItem.Icon` and `ui.MenuItem.Letter`, and on `ui.Tester`
+`MenuItemMarks` and `PressMenuLetter`; the platform backends draw and take
+them only in apps that use them. See [context menu](docs/ui/context-menu.md).
+
+*Limits.* Verified by tests and screenshots on Linux (WebKitGTK, X11), in
+Chromium, on macOS 27.2.1 (arm64) and on Windows 11 (26100), with keys
+injected rather than typed. Windows 10's own items were tried on Windows 11
+(Wine shows their icons black). Not tried: a real Windows 10, a letter in a
+submenu opened with a real mouse on Windows, and an input method composing.
+On macOS, an open submenu does not keep the letters of the menus above it from
+choosing their items.
+
 ### Maintaining the fork
 
 `xsec/main` is rebased or merged onto upstream deliberately, one pinned commit
-at a time. Both changes were taken from branches `claude/project-thread-86q06n`
+at a time. The first two changes were taken from branches `claude/project-thread-86q06n`
 and `claude/project-thread-8a0eub`, which were built on a newer upstream main
 (`c1c7a77`); only their own commits were cherry-picked, so no unrelated
 upstream work comes along. Before moving the pin, run `go build`, `go vet` for

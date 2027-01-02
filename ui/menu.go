@@ -1,6 +1,9 @@
 package ui
 
 import (
+	"image"
+	"image/color"
+	"math"
 	"runtime"
 	"slices"
 	"strconv"
@@ -80,7 +83,8 @@ func (e *node) buildMenu(button bool, build func(m *Menu)) {
 		if e.disabled() {
 			break
 		}
-		run := &menuRun{collect: true}
+		_, _, scale := rt.host.size()
+		run := &menuRun{collect: true, scale: scale}
 		pm := &platform.Menu{}
 		build(&Menu{run: run, menu: pm, rt: rt, text: rt.states[mr.text]})
 		var commands []string
@@ -115,6 +119,7 @@ type Menu struct {
 // its place among the items and its label.
 type menuRun struct {
 	collect bool
+	scale   float32 // the window's, which icons are drawn for
 	seq     int
 	labels  []string // the items' labels by place, when collecting
 	// commands are the editing commands of EditItems' items by place, ""
@@ -216,6 +221,58 @@ func (it *MenuItem) Shortcut(mods Modifiers, key Key) *MenuItem {
 		it.p.Accelerator = accelerator(mods, key)
 	}
 	return it
+}
+
+// Icon shows s before the item's label, 16 DIPs square, in the color of
+// the menu's text whatever colors the SVG has, as Icon does in a view. It
+// also shows on a submenu's item. The items without one in a menu with
+// icons leave its room, so that the labels stay aligned, except disabled
+// items of a label alone, which head the items below them.
+//
+//	if m.Item("Rename").Icon(penIcon).Letter('R').Chosen() {
+//		app.renaming = i
+//	}
+func (it *MenuItem) Icon(s *SVG) *MenuItem {
+	if it.p != nil && s != nil {
+		platform.EnableMenuMarks()
+		it.p.Icon = menuIcon(s, it.run.scale)
+	}
+	return it
+}
+
+// Letter has the item chosen by pressing r while its menu is open, and
+// shows r in capital at the item's right. r is an ASCII letter; others
+// are ignored. Unlike Shortcut, which only shows a key that the view
+// handles itself, the menu handles the letter, and only while it is open.
+// With both, the shortcut shows and the letter works too. A disabled item
+// takes no letter, and of items with the same letter the first enabled one
+// does. The letter of a submenu's item opens it, except on macOS, whose
+// menus give an item with a submenu no key.
+func (it *MenuItem) Letter(r rune) *MenuItem {
+	if r = platform.MenuLetter(r); it.p != nil && r != 0 {
+		platform.EnableMenuMarks()
+		it.p.Letter = r
+	}
+	return it
+}
+
+// menuIconSize is the side of a menu item's icon, in DIPs.
+const menuIconSize = 16
+
+// menuIcon draws the mask of the icon of a menu item at scale.
+func menuIcon(s *SVG, scale float32) *platform.MenuIcon {
+	// AppKit picks the pixels of the screen the menu shows on.
+	if runtime.GOOS == "darwin" {
+		scale = max(scale, 2)
+	}
+	n := int(math.Ceil(float64(menuIconSize * min(max(scale, 1), 8))))
+	img := image.NewRGBA(image.Rect(0, 0, n, n))
+	s.doc.Draw(img, color.NRGBA{A: 255}, false)
+	mask := make([]byte, n*n)
+	for i := range mask {
+		mask[i] = img.Pix[i*4+3]
+	}
+	return &platform.MenuIcon{W: n, H: n, Mask: mask, Size: menuIconSize}
 }
 
 // Chosen reports whether the item was chosen, in the frame after the user

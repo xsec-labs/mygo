@@ -7,6 +7,8 @@ import (
 	"sync"
 	"syscall"
 	"unsafe"
+
+	"github.com/egoist/mygo/internal/platform"
 )
 
 // Windows 11 still draws Win32 menus as Windows 10 did, while its own menus
@@ -85,6 +87,11 @@ type menuLook struct {
 	// column is whether the menu has a column for the marks of checkable
 	// items, which all its items leave room for.
 	column bool
+	// iconColumn is whether the item leaves room for an icon, and icon,
+	// drawn by drawIcon, is its own (menumarks.go).
+	iconColumn bool
+	icon       *platform.MenuIcon
+	drawIcon   func(dc uintptr, box rect, icon *platform.MenuIcon, color uint32)
 	// first and last are whether the item is the menu's first or last,
 	// which has the menu's padding above or below it.
 	first, last bool
@@ -292,10 +299,18 @@ func (b *Backend) menuItemMessage(hwnd uintptr, m uint32, wp, lp uintptr) (uintp
 		b.hookMenus(false)
 		return 0, false
 	case wmInitMenuPopup:
+		if b.marks != nil {
+			b.marks.opened(wp)
+		}
 		// The menu's background in the appearance, around its items. The
 		// window menu is Windows'.
 		if fluentMenus() && hiword(lp) == 0 {
 			b.setMenuBackground(wp)
+		}
+		return 0, false
+	case wmUninitMenuPopup:
+		if b.marks != nil {
+			b.marks.closed(wp)
 		}
 		return 0, false
 	case wmMeasureItem:
@@ -363,6 +378,9 @@ func (b *Backend) measureItem(hwnd uintptr, l *menuLook, mis *measureItemStruct)
 	if l.column {
 		w += toPx(menuMarkColumn, dpi)
 	}
+	if l.iconColumn {
+		w += toPx(menuMarkColumn, dpi)
+	}
 	if l.accel != "" {
 		w += toPx(menuAccelGap, dpi) + textWidth(dc, f.text, l.accel)
 	}
@@ -426,6 +444,12 @@ func (b *Backend) drawItem(hwnd uintptr, l *menuLook, d *drawItemStruct) {
 			}
 			x += toPx(menuMarkColumn, dpi)
 		}
+		if l.iconColumn {
+			if l.icon != nil {
+				l.drawIcon(dc, rect{x, r.Top, x + toPx(menuIconLogicalPx, dpi), r.Bottom}, l.icon, fore)
+			}
+			x += toPx(menuMarkColumn, dpi)
+		}
 		if l.submenu {
 			// A menu laid out right to left has a mirrored DC, which
 			// places the glyphs from the right but draws them unmirrored:
@@ -447,6 +471,10 @@ func (b *Backend) drawItem(hwnd uintptr, l *menuLook, d *drawItemStruct) {
 		s := u16(l.label)
 		procDrawTextW.Call(dc, uintptr(unsafe.Pointer(s)), ^uintptr(0), uintptr(unsafe.Pointer(&text)), flags)
 		if l.accel != "" {
+			if l.submenu {
+				// A letter, before the chevron.
+				text.Right -= toPx(menuChevron+menuPadding, dpi)
+			}
 			procSetTextColor.Call(dc, uintptr(secondary))
 			s := u16(l.accel)
 			procDrawTextW.Call(dc, uintptr(unsafe.Pointer(s)), ^uintptr(0), uintptr(unsafe.Pointer(&text)), dtSingleLine|dtVCenter|dtRight|dtNoPrefix)

@@ -81,6 +81,9 @@ type Backend struct {
 	menuBrushes map[uint32]uintptr
 	// menuHook hooks the main thread while menus show.
 	menuHook uintptr
+	// marks shows the icons and takes the letters of menu items, once an
+	// app gives one (platform.MenuMarker).
+	marks menuMarks
 	// comp shows the controls of windows with a material behind them
 	// (compositor.go). compRetry is when to try making it again after
 	// compFails failures in a row, and composeAt when timerCompose draws
@@ -100,7 +103,7 @@ var (
 
 // New creates the Windows backend.
 func New() *Backend {
-	return &Backend{
+	b := &Backend{
 		windows:       map[uintptr]*window{},
 		trays:         map[uint32]*tray{},
 		notifications: map[string]*notification{},
@@ -110,6 +113,8 @@ func New() *Backend {
 		captionFonts:  map[int]captionFont{},
 		surfaces:      map[uintptr]*surface{},
 	}
+	platform.Marker = b
+	return b
 }
 
 func (b *Backend) Name() string { return "windows/webview2" }

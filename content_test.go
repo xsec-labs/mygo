@@ -422,3 +422,26 @@ func TestContentMaximizeButton(t *testing.T) {
 		t.Errorf("maximize button at %+v after it went", fw.MaximizeButton)
 	}
 }
+
+// The icons and letters of a context menu of the Content reach the menu the
+// platform shows, in submenus too.
+func TestContentMenuIconsAndLetters(t *testing.T) {
+	icon, inner := &platform.MenuIcon{}, &platform.MenuIcon{}
+	item := func(label string, icon *platform.MenuIcon, letter rune, sub *platform.Menu) *platform.MenuItem {
+		it := &platform.MenuItem{Label: label, Enabled: true, Visible: true, Icon: icon, Letter: letter, Submenu: sub}
+		if sub != nil {
+			it.Type = platform.MenuItemSubmenu
+		}
+		return it
+	}
+	got := NewMenu(contentMenu(&platform.Menu{Items: []*platform.MenuItem{
+		item("More", icon, 'M', &platform.Menu{Items: []*platform.MenuItem{item("Inner", inner, 'N', nil)}}),
+	}}, func(int) {})).snapshot()
+	more := got.Items[0]
+	if more.Icon != icon || more.Letter != 'M' {
+		t.Errorf("More has icon %p and letter %q, want %p and 'M'", more.Icon, more.Letter, icon)
+	}
+	if it := more.Submenu.Items[0]; it.Icon != inner || it.Letter != 'N' {
+		t.Errorf("Inner has icon %p and letter %q, want %p and 'N'", it.Icon, it.Letter, inner)
+	}
+}

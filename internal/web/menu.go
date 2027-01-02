@@ -35,12 +35,19 @@ type popup struct {
 	b     *Backend
 	w     *window
 	menus []js.Value // the menu and its submenus open
+	shown []shownMenu
 	funcs []js.Func
 	// removers remove the listeners of the page's events.
 	removers []func()
 	done     bool
 	// rtl lays the menus out right to left (Menu.RightToLeft).
 	rtl bool
+}
+
+// shownMenu is a menu on the page: its items and what hovering each does.
+type shownMenu struct {
+	m     *platform.Menu
+	enter map[*platform.MenuItem]func()
 }
 
 // PopupMenu shows m at pos in w's content, or where the pointer last
@@ -92,6 +99,11 @@ func (b *Backend) PopupMenu(m *platform.Menu, pw platform.Window, pos *platform.
 			p.done = true
 		}
 	})
+	if b.marks != nil {
+		p.listen(doc, "keydown", func(e js.Value) {
+			b.marks.press(p, e, func(id int) { chosen = id })
+		})
+	}
 	p.listen(js.Global(), "blur", func(e js.Value) {
 		// The page's, not an element's, which capturing sees too.
 		if e.Get("target").Equal(js.Global()) {
@@ -143,7 +155,9 @@ func (p *popup) open(m *platform.Menu, x, y float64, level int, choose func(int)
 	for len(p.menus) > level {
 		p.menus[len(p.menus)-1].Call("remove")
 		p.menus = p.menus[:len(p.menus)-1]
+		p.shown = p.shown[:len(p.menus)]
 	}
+	shown := shownMenu{m: m, enter: map[*platform.MenuItem]func(){}}
 	doc := js.Global().Get("document")
 	el := doc.Call("createElement", "div")
 	el.Set("className", "mygo-menu")
@@ -185,8 +199,11 @@ func (p *popup) open(m *platform.Menu, x, y float64, level int, choose func(int)
 			accel.Set("textContent", accelText(it.Accelerator, p.b.mac))
 		}
 		row.Call("appendChild", accel)
+		if p.b.marks != nil {
+			p.b.marks.row(row, m, it)
+		}
 		el.Call("appendChild", row)
-		p.on(row, "pointerenter", func(js.Value) {
+		enter := func() {
 			for k := range el.Get("children").Length() {
 				el.Get("children").Index(k).Get("classList").Call("remove", "on")
 			}
@@ -204,7 +221,9 @@ func (p *popup) open(m *platform.Menu, x, y float64, level int, choose func(int)
 			} else {
 				p.open(&platform.Menu{}, 0, 0, level+1, choose)
 			}
-		})
+		}
+		shown.enter[it] = enter
+		p.on(row, "pointerenter", func(js.Value) { enter() })
 		p.on(row, "pointerup", func(js.Value) {
 			if it.Enabled && it.Type != platform.MenuItemSubmenu {
 				choose(it.ID)
@@ -233,6 +252,7 @@ func (p *popup) open(m *platform.Menu, x, y float64, level int, choose func(int)
 	st.Set("left", ftoa(x)+"px")
 	st.Set("top", ftoa(y)+"px")
 	p.menus = append(p.menus, el)
+	p.shown = append(p.shown, shown)
 }
 
 // on adds a listener to an element of the menu.

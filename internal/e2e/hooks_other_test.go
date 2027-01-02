@@ -128,6 +128,12 @@ func observe(*mygo.Window) (func(), bool) { return nil, false }
 func rightClick(*mygo.Window, float64, float64) bool { return false }
 func popupMenus() ([][]string, bool)                 { return nil, false }
 func choosePopupItem(string) bool                    { return false }
+func pressMenuKey(string) bool                       { return false }
+
+const lettersOpenSubmenus = false
+
+func submenuShown() bool { return false }
+func deselectSubmenu()   {}
 
 // Input methods keep the keys typed while they compose from the content
 // themselves here (GTK's filtering, IMM32's VK_PROCESSKEY), which a

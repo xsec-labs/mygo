@@ -48,11 +48,21 @@ func findMenuItem(shell ptr, label string) ptr {
 	defer gListFree(list)
 	for node := list; node != 0; node = field[ptr](node, 8) {
 		item := field[ptr](node, 0)
-		if goStr(gtkMenuItemGetLabel(item)) == label {
+		if menuLabel(item) == label {
 			return item
 		}
 	}
 	return 0
+}
+
+// menuLabel returns the label of a menu item.
+func menuLabel(item ptr) string {
+	if theBackend.marks != nil {
+		if label := theBackend.marks.label(item); label != "" {
+			return label
+		}
+	}
+	return goStr(gtkMenuItemGetLabel(item))
 }
 
 func windowByHandle(handle uintptr) *window {
@@ -226,7 +236,7 @@ func TestPopups() [][]string {
 		labels := []string{}
 		list := gtkContainerGetChildren(m)
 		for node := list; node != 0; node = field[ptr](node, 8) {
-			label := goStr(gtkMenuItemGetLabel(field[ptr](node, 0)))
+			label := menuLabel(field[ptr](node, 0))
 			if label == "" {
 				label = "-"
 			}
@@ -236,6 +246,29 @@ func TestPopups() [][]string {
 		menus = append(menus, labels)
 	}
 	return menus
+}
+
+// TestDeselectSubmenu leaves the submenu shown with nothing selected, as
+// one that the pointer alone opens, and reports whether one shows. Its keys
+// then reach the menu below too.
+func TestDeselectSubmenu() bool {
+	var deselect func(shell ptr)
+	mustBind(libGTK, &deselect, "gtk_menu_shell_deselect")
+	g, ok := theBackend.marks.(*gtkMarks)
+	if !ok {
+		return false
+	}
+	for _, m := range theBackend.popups {
+		item := g.selectedItem(m)
+		if item == 0 {
+			continue
+		}
+		if sub := g.submenu(item); sub != 0 && gtkWidgetGetVisible(sub) {
+			deselect(sub)
+			return true
+		}
+	}
+	return false
 }
 
 // TestChoosePopupItem chooses the item labeled label of a context menu

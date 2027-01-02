@@ -28,8 +28,11 @@ type Backend struct {
 	byAccess   map[id]*accessElement
 
 	menuTarget id
-	menuItems  map[int][]id
-	appMenu    []int
+	// markItem gives menu items their icons and letters, once an app gives
+	// one (platform.MenuMarker).
+	markItem  func(b *Backend, menu, item id, m *platform.Menu, it *platform.MenuItem, owner int)
+	menuItems map[int][]id
+	appMenu   []int
 
 	trays       map[id]*tray
 	hotkeys     map[int]uintptr
@@ -57,7 +60,7 @@ type Backend struct {
 // New creates the macOS backend.
 func New() *Backend {
 	load()
-	return &Backend{
+	b := &Backend{
 		byDelegate: map[id]*window{},
 		byWebView:  map[id]*window{},
 		byNSWindow: map[id]*window{},
@@ -67,6 +70,8 @@ func New() *Backend {
 		trays:      map[id]*tray{},
 		hotkeys:    map[int]uintptr{},
 	}
+	platform.Marker = b
+	return b
 }
 
 var theBackend *Backend

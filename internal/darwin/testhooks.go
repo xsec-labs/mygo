@@ -1033,3 +1033,35 @@ func TestPeerConnectionOfWebViews() (untrusted, trusted []bool) {
 	})
 	return untrusted, trusted
 }
+
+// TestMenuLetter builds the menu of m as PopupMenu does and presses letter
+// in it. It returns the ID of the item that took the key, or 0, and which
+// of the items have an image.
+func TestMenuLetter(m *platform.Menu, letter string) (chosen int, images []bool) {
+	b := theBackend
+	b.EnableMenuMarks()
+	withPool(func() {
+		owner := newOwner()
+		defer dropOwner(owner)
+		menu := b.buildMenu(m, "", owner)
+		for i := range m.Items {
+			// The items come before the hidden twins of their letters.
+			item := send(menu, "itemWithTag:", uintptr(m.Items[i].ID))
+			images = append(images, send(item, "image") != 0)
+		}
+		h := b.h
+		b.h = clickRecorder{h, &chosen}
+		defer func() { b.h = h }()
+		ev := msgKeyEvent(class("NSEvent"), sel("keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:charactersIgnoringModifiers:isARepeat:keyCode:"),
+			10 /* NSEventTypeKeyDown */, NSPoint{}, 0, 0, 0, 0, nsString(letter), nsString(letter), false, 0)
+		send(menu, "performKeyEquivalent:", uintptr(ev))
+	})
+	return chosen, images
+}
+
+type clickRecorder struct {
+	platform.AppHandler
+	chosen *int
+}
+
+func (c clickRecorder) MenuItemClicked(id int) { *c.chosen = id }

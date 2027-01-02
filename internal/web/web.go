@@ -51,16 +51,21 @@ type Backend struct {
 	source string
 	mac    bool
 	funcs  []js.Func
+	// marks shows the icons and takes the letters of menu items, once an
+	// app gives one (platform.MenuMarker).
+	marks menuMarks
 }
 
 // New returns the browser backend.
 func New() *Backend {
-	return &Backend{
+	b := &Backend{
 		tasks:  make(chan func()),
 		signal: make(chan struct{}, 1),
 		wake:   make(chan struct{}, 1),
 		quit:   make(chan struct{}),
 	}
+	platform.Marker = b
+	return b
 }
 
 func goroutineID() uint64 {

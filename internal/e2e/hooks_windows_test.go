@@ -306,6 +306,23 @@ func popupMenus() (menus [][]string, supported bool) {
 	return menus, true
 }
 
+// pressMenuKey presses the key of a letter in the context menu shown.
+func pressMenuKey(key string) (ok bool) {
+	mygo.RunOnMain(func() { ok = win.TestPressMenuKey(key[0]) })
+	return ok
+}
+
+// The letter of a submenu's item opens it.
+const lettersOpenSubmenus = true
+
+func submenuShown() bool {
+	menus, _ := popupMenus()
+	return len(menus) == 2
+}
+
+// The submenu's keys are its own here however it opened.
+func deselectSubmenu() {}
+
 func choosePopupItem(label string) (ok bool) {
 	mygo.RunOnMain(func() { ok = win.TestChoosePopupItem(label) })
 	return ok
