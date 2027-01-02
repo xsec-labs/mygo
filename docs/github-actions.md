@@ -178,8 +178,9 @@ export default defineConfig({
 });
 ```
 
-`mygo build` then signs the app, submits the disk image to the notary
-service and waits for it, usually a few minutes, and staples the ticket.
+`mygo build` then signs the app, submits the app and then the disk image
+to the notary service, waiting for each, usually a few minutes, and
+staples the tickets.
 An App Store Connect API key works instead of the Apple ID: give
 `notarytool store-credentials` the key's file, ID and issuer with `--key`,
 `--key-id` and `--issuer`.
@@ -307,6 +308,10 @@ and create and publish the release with `--latest=false`, so the
 repository's latest release stays the other releases' (see
 [build and publish](updates.md#build-and-publish)).
 
+Publish the tag of a prerelease, such as `v1.3.0-beta.1`, with
+`--prerelease` too, so that only the apps whose users chose prereleases
+update to it ([prereleases](updates.md#prereleases)).
+
 ## Publishing to S3
 
 With `updates.s3`, `mygo build -upload` uploads to the bucket instead (see
@@ -338,8 +343,9 @@ to check that the apps build:
           name: ${{ matrix.name }}
           path: |
             build/*/*.dmg
-            build/*/*Setup*.exe
+            build/*/*-setup-*.exe
             build/*/*.deb
+            build/*/*.rpm
             build/*/*.tar.gz
 ```
 

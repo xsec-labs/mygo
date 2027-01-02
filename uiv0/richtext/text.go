@@ -28,6 +28,10 @@ import (
 type Text struct {
 	text  *rope.Node
 	paras *seq[richPara]
+	// blocks counts the paragraphs that are blocks: an attachment alone
+	// in a paragraph, with an element to build. An editor of a text
+	// without any pays no walk of it to find them.
+	blocks int
 }
 
 // Attributes are the attributes of a run of an Text. What
@@ -93,6 +97,23 @@ type Attachment struct {
 	// Draw draws the attachment in r, instead of Image, as an app's chip
 	// for a mention or a file.
 	Draw func(p *ui.Painter, r ui.Rect)
+	// Element builds what the attachment shows, as a block of its own:
+	// the paragraph the attachment is alone in shows the element instead
+	// of a line of text, as wide as the text is and as high as the
+	// element is, as a card or a chart of the app's. The editor builds
+	// it in the frames the paragraph is in view, and the text below it
+	// moves as it is high: the paragraph takes the height the element was
+	// laid out at, from the frame after, and Height until it is laid
+	// out, and while it is out of view.
+	//
+	// An attachment that is not alone in its paragraph is shown as an
+	// image or a drawing is, and its element is not built.
+	Element func(c *ui.Context, width float32) ui.Element
+	// KeepBuilt builds the element whether the paragraph is in view or not:
+	// an element that fills in while the text is scrolled away keeps its
+	// state and its height, and the text comes back to it as it was. The
+	// editor builds the elements of the paragraphs in view anyway.
+	KeepBuilt bool
 	// Data is the app's.
 	Data any
 }
@@ -101,7 +122,7 @@ type Attachment struct {
 func (a *Attachment) size() (w, h float32) {
 	w, h = a.Width, a.Height
 	if a.Image != nil && (w <= 0 || h <= 0) {
-		iw, ih := imageSize(a.Image)
+		iw, ih := ui.ImageSize(a.Image)
 		switch {
 		case w <= 0 && h <= 0:
 			w, h = iw, ih
@@ -112,18 +133,6 @@ func (a *Attachment) size() (w, h float32) {
 		}
 	}
 	return max(w, 1), max(h, 1)
-}
-
-// imageSize returns the size an image shows at, in DIPs.
-func imageSize(src ui.ImageSource) (float32, float32) {
-	switch s := src.(type) {
-	case *ui.Bitmap:
-		w, h := s.Size()
-		return float32(w), float32(h)
-	case *ui.SVG:
-		return s.Size()
-	}
-	return 0, 0
 }
 
 // ObjectReplacement is the character an Attachment takes in a text.
@@ -154,6 +163,16 @@ func (s ParagraphStyle) normalized() ParagraphStyle {
 	if s.List != Tasks {
 		s.Checked = false
 	}
+	if s.Row > BodyRow {
+		s.Row = NoRow
+	}
+	if s.Row != NoRow {
+		// A row is a row, nothing else: a heading's or an item's style
+		// goes, as a cell can't be one.
+		s.Heading, s.List, s.Checked, s.CodeBlock = 0, NoList, false, false
+	} else {
+		s.Columns = ""
+	}
 	return s
 }
 
@@ -175,8 +194,40 @@ type ParagraphStyle struct {
 	Align ui.Align `json:"align,omitempty"`
 	// Quote and CodeBlock show the paragraph as a quotation, or as code in
 	// the monospaced font, its spaces kept.
-	Quote     bool `json:"quote,omitempty"`
-	CodeBlock bool `json:"codeBlock,omitempty"`
+	Quote bool `json:"quote,omitempty"`
+	// QuoteDepth is the number of nested quotations when Quote is true.
+	// Zero and one both mean one quotation, for existing documents. It is
+	// independent of Indent, which remains the nesting level of a list item.
+	QuoteDepth int  `json:"quoteDepth,omitempty"`
+	CodeBlock  bool `json:"codeBlock,omitempty"`
+	// Row makes the paragraph a row of a table, its cells apart by tabs
+	// (U+0009), a cell's lines by line separators (U+2028): a HeaderRow
+	// starts a table, and the BodyRows right after it are its rows, as
+	// paragraphs of code next to each other are one block. The header's
+	// text shows bold without being bold.
+	Row TableRow `json:"row,omitempty"`
+	// Columns aligns a row's table's columns, a letter each, as a
+	// Markdown table's delimiter row: 'l', 'c', 'r', or '-' for none. Its
+	// length is how many columns the table has. Every row holds it.
+	Columns string `json:"columns,omitempty"`
+	// ID is the app's name for the paragraph, the key of what it keeps
+	// about it, which the editor does not show. It stays with the
+	// paragraph's text as it is edited (see Text.Replace): a paragraph
+	// split keeps it in its first half (the second when split at its
+	// start), paragraphs joined keep the first's, and the paragraphs an
+	// edit makes have none, unless the document names them
+	// (Document.IdentifyParagraphs). Undo brings it
+	// back with the text, JSON saves it, and the clipboard, Markdown,
+	// HTML and RTF leave it out.
+	ID string `json:"id,omitempty"`
+}
+
+// quoteDepth is the effective quotation nesting of a paragraph.
+func (s ParagraphStyle) quoteDepth() int {
+	if !s.Quote {
+		return 0
+	}
+	return max(1, s.QuoteDepth)
 }
 
 // Run is a run of text with its attributes.
@@ -238,7 +289,7 @@ func NewText(s string) Text {
 }
 
 // TextOf returns an Text of paragraphs. A newline in a
-// run starts another paragraph of the same style.
+// run starts another paragraph of the same style, without its ID.
 //
 //	ui.TextOf(
 //		ui.Paragraph{Style: ui.ParagraphStyle{Heading: 1}, Runs: []ui.Run{{Text: "Groceries"}}},
@@ -269,12 +320,13 @@ func TextOf(paragraphs ...Paragraph) Text {
 				line.Reset()
 				runs = nil
 				rest = after
+				p.Style.ID = ""
 			}
 		}
 		lines = append(lines, line.String())
 		paras = append(paras, newPara(p.Style, appendRun(runs, attrRun{1, last.extending()})))
 	}
-	return Text{text: rope.Build(strings.Join(lines, "\n")), paras: seqBuild(paras)}
+	return Text{text: rope.Build(strings.Join(lines, "\n")), paras: seqBuild(paras), blocks: countBlocks(paras)}
 }
 
 // appendRuns appends the runs of s with attributes a: an object
@@ -415,8 +467,14 @@ func (t Text) Paragraphs() iter.Seq2[int, Paragraph] {
 	return func(yield func(int, Paragraph) bool) {
 		start := 0
 		tx := rope.TextOf(t.text)
-		seqEach(t.seq(), 0, func(i int, p *richPara) bool {
-			line := tx.Line(i)
+		// Each line starts after the newline of the one before: the walk
+		// carries the byte it starts at on, rather than finding each line
+		// in the tree, which reads its chunk from the start every time.
+		lineAt := 0
+		seqEach(t.seq(), 0, func(_ int, p *richPara) bool {
+			lineEnd := rope.ByteAfterRunes(t.text, lineAt, p.n)
+			line := tx.Slice(lineAt, lineEnd)
+			lineAt = lineEnd + 1
 			par := Paragraph{Style: p.style}
 			off := 0
 			for _, r := range p.runs {
@@ -453,25 +511,30 @@ func (t Text) Runs(start, end int) iter.Seq2[int, Run] {
 		tx := rope.TextOf(t.text)
 		pa := t.paraAt(start)
 		at := t.paraStart(pa)
-		off := rope.ByteOfRune(t.text, at)
+		// The byte rune at starts at: found in the tree for the first run,
+		// then carried on from one run to the next, each run's end read on
+		// from its start.
+		off := -1
 		seqEach(t.seq(), pa, func(_ int, p *richPara) bool {
 			for _, r := range p.runs {
-				a, z := max(at, start), min(at+r.n, end, n)
-				if a < z {
-					ba := off
-					if a > at {
-						ba = rope.ByteOfRune(t.text, a)
-					}
-					bz := rope.ByteOfRune(t.text, z)
-					if !yield(a, Run{Text: tx.Slice(ba, bz), Attributes: r.a}) {
-						return false
-					}
+				if at+r.n <= start {
+					at += r.n
+					continue
 				}
+				a, z := max(at, start), min(at+r.n, end, n)
+				if off < 0 {
+					off = rope.ByteOfRune(t.text, a)
+				}
+				bz := rope.ByteAfterRunes(t.text, off, z-a)
+				if !yield(a, Run{Text: tx.Slice(off, bz), Attributes: r.a}) {
+					return false
+				}
+				// A run cut short by end or the end of the text is the last.
+				off = bz
 				at += r.n
 				if at >= end {
 					return false
 				}
-				off = rope.ByteOfRune(t.text, min(at, n))
 			}
 			return true
 		})
@@ -509,7 +572,7 @@ func (t Text) Slice(start, end int) Text {
 	})
 	_, rest := rope.Split(t.text, rope.ByteOfRune(t.text, start))
 	mid, _ := rope.Split(rest, rope.ByteOfRune(rest, end-start))
-	return Text{text: mid, paras: seqBuild(paras)}
+	return Text{text: mid, paras: seqBuild(paras), blocks: countBlocks(paras)}
 }
 
 // Replace returns the text with the runes from start to end replaced by
@@ -517,6 +580,12 @@ func (t Text) Slice(start, end int) Text {
 // rune comes from, as AppKit fixes paragraph styles: deleting the newline
 // after a heading keeps the heading, and text put at the start of a
 // paragraph brings its own paragraph's style.
+//
+// The IDs of paragraphs follow their text instead, and never come from
+// with, so that no two paragraphs get one ID: a paragraph split keeps its
+// ID in the first half, or in the second when split at its start, as
+// Enter there moves the paragraph down; the new paragraphs have none; and
+// paragraphs joined keep the first's, unless nothing of it is left.
 func (t Text) Replace(start, end int, with Text) Text {
 	n := t.Len()
 	start, end = max(0, min(start, end, n)), max(0, min(max(start, end), n))
@@ -545,16 +614,28 @@ func (t Text) Replace(start, end int, with Text) Text {
 		case f.n > 0:
 			style = f.style
 		}
+		style.ID = last.style.ID
+		if headN > 0 || f.n > 0 {
+			style.ID = first.style.ID
+		}
 		out = append(out, richPara{id: first.id, style: style, n: headN + f.n + tailN, runs: runs})
 	} else {
+		// Split at its start, the paragraph's text goes to the last part,
+		// with its ID.
+		moved := pa == pz && headN == 0
 		f := frag[0]
 		style := f.style
 		if headN > 0 {
 			style = first.style
 		}
+		style.ID = first.style.ID
+		if moved {
+			style.ID = ""
+		}
 		out = append(out, richPara{id: first.id, style: style, n: headN + f.n, runs: cutRuns(head, f.runs, 0, f.n+1)})
 		for _, f := range frag[1 : len(frag)-1] {
 			f.id = paraIDs.Add(1)
+			f.style.ID = ""
 			out = append(out, f)
 		}
 		f = frag[len(frag)-1]
@@ -562,8 +643,13 @@ func (t Text) Replace(start, end int, with Text) Text {
 		if f.n > 0 {
 			style = f.style
 		}
-		if pz != pa {
+		style.ID = ""
+		switch {
+		case pz != pa:
 			id = last.id
+			style.ID = last.style.ID
+		case moved:
+			style.ID = first.style.ID
 		}
 		runs := cutRuns(nil, f.runs, 0, f.n)
 		runs = cutRuns(runs, tail, 0, tailN+1)
@@ -572,8 +658,9 @@ func (t Text) Replace(start, end int, with Text) Text {
 	left, rest := rope.Split(t.text, rope.ByteOfRune(t.text, start))
 	_, right := rope.Split(rest, rope.ByteOfRune(rest, end-start))
 	return Text{
-		text:  rope.Join(rope.Join(left, with.text), right),
-		paras: seqReplace(s, pa, pz+1, out),
+		text:   rope.Join(rope.Join(left, with.text), right),
+		paras:  seqReplace(s, pa, pz+1, out),
+		blocks: t.blocks - countBlocksIn(s, pa, pz) + countBlocks(out),
 	}
 }
 
@@ -592,7 +679,7 @@ func (t Text) ReplaceString(start, end int, s string, a Attributes) Text {
 		}
 		rest = after
 	}
-	return t.Replace(start, end, Text{text: rope.Build(s), paras: seqBuild(frag)})
+	return t.Replace(start, end, Text{text: rope.Build(s), paras: seqBuild(frag), blocks: countBlocks(frag)})
 }
 
 // Insert returns the text with with inserted at rune i.
@@ -650,7 +737,7 @@ func (t Text) Format(start, end int, fn func(a *Attributes)) Text {
 	if !changed {
 		return t
 	}
-	return Text{text: t.text, paras: seqReplace(t.seq(), pa, pz+1, out)}
+	return Text{text: t.text, paras: seqReplace(t.seq(), pa, pz+1, out), blocks: t.blocks - countBlocksIn(t.seq(), pa, pz) + countBlocks(out)}
 }
 
 // FormatParagraphs returns the text with fn changing the styles of the
@@ -658,6 +745,12 @@ func (t Text) Format(start, end int, fn func(a *Attributes)) Text {
 // paragraph end only starts, after a selection of whole paragraphs.
 func (t Text) FormatParagraphs(start, end int, fn func(p *ParagraphStyle)) Text {
 	pa, pz := t.paragraphSpan(start, end)
+	return t.formatParas(pa, pz, fn)
+}
+
+// formatParas returns the text with fn changing the styles of paragraphs
+// pa to pz.
+func (t Text) formatParas(pa, pz int, fn func(p *ParagraphStyle)) Text {
 	out := make([]richPara, 0, pz-pa+1)
 	changed := false
 	seqEach(t.seq(), pa, func(i int, p *richPara) bool {
@@ -671,7 +764,7 @@ func (t Text) FormatParagraphs(start, end int, fn func(p *ParagraphStyle)) Text 
 	if !changed {
 		return t
 	}
-	return Text{text: t.text, paras: seqReplace(t.seq(), pa, pz+1, out)}
+	return Text{text: t.text, paras: seqReplace(t.seq(), pa, pz+1, out), blocks: t.blocks - countBlocksIn(t.seq(), pa, pz) + countBlocks(out)}
 }
 
 // paragraphSpan returns the paragraphs a selection from start to end

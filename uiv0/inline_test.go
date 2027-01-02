@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"image"
 	"slices"
 	"testing"
 	"time"
@@ -192,4 +193,192 @@ func TestInlineOnlyText(t *testing.T) {
 	coreRender(func(c *context) {
 		coreText(c, "Save").Children(func() { coreButton(c, "Now") })
 	}, 100, 100, 1)
+}
+
+// A link's hover underline is solid for the text inside it, as the spans
+// of a RichText in a Link, which Markdown's links are; an underline of
+// one's own is not.
+func TestLinkHoverSolidUnderline(t *testing.T) {
+	var para, link *node
+	tt := coreNewTester(func(c *context) {
+		para = coreRichText(c).Children(func() {
+			coreText(c, "See ")
+			link = coreLink(c, "", "https://example.com/gypsy")
+			link.Children(func() { coreRichText(c, Span{Text: "example.com/gypsy", Weight: 700}) })
+			coreText(c, " or ").Underline()
+		})
+	}, 400, 100)
+	spans := func() map[string]Span {
+		out := map[string]Span{}
+		for _, s := range para.inlineSpans() {
+			out[s.Text] = s
+		}
+		return out
+	}
+	if s := spans()["example.com/gypsy"]; s.Underline || s.solid {
+		t.Errorf("the link's text at rest: %+v", s)
+	}
+	tt.Move(center(link.frags[0]))
+	got := spans()
+	if s := got["example.com/gypsy"]; !s.Underline || !s.solid {
+		t.Errorf("the hovered link's text: %+v", s)
+	}
+	if s := got[" or "]; !s.Underline || s.solid {
+		t.Errorf("an underlined text by the link: %+v", s)
+	}
+}
+
+// An inline element's Opacity, a transparent TextColor and Invisible fade
+// or hide its words in the paragraph, as CSS's opacity, color: transparent
+// and visibility: hidden do, and leave the line's layout as it is.
+func TestInlineFade(t *testing.T) {
+	black := RGB(0, 0, 0)
+	var style func(e *node)
+	var para, word *node
+	view := func(c *context) {
+		coreColumn(c).Background(RGB(255, 255, 255)).Padding(10).AlignItems(Start).Children(func() {
+			para = coreText(c, "").FontSize(40).TextColor(black).Children(func() {
+				word = coreText(c, "█████")
+				style(word)
+				coreText(c, " █")
+			})
+		})
+	}
+	// darkest returns the lowest red in the boxes of the word.
+	darkest := func(img *image.RGBA) uint8 {
+		low := uint8(255)
+		for _, r := range word.frags {
+			for y := int(r.Y); y < int(r.Y+r.H); y++ {
+				for x := int(r.X); x < int(r.X+r.W); x++ {
+					low = min(low, img.RGBAAt(x, y).R)
+				}
+			}
+		}
+		return low
+	}
+	style = func(*node) {}
+	tt := coreNewTester(view, 400, 100)
+	img := tt.Image()
+	if got := darkest(img); got != 0 {
+		t.Fatalf("the opaque word's darkest red is %d", got)
+	}
+	frags, width := slices.Clone(word.frags), para.w
+
+	for _, tc := range []struct {
+		name     string
+		style    func(e *node)
+		min, max uint8
+	}{
+		{"Opacity(0)", func(e *node) { e.Opacity(0) }, 255, 255},
+		{"Opacity(0.01)", func(e *node) { e.Opacity(0.01) }, 245, 254},
+		{"Opacity(0.5)", func(e *node) { e.Opacity(0.5) }, 100, 140},
+		{"TextColor transparent", func(e *node) { e.TextColor(Transparent) }, 255, 255},
+		{"TextColor half", func(e *node) { e.TextColor(RGBA(0, 0, 0, 0.5)) }, 100, 140},
+		{"Invisible", func(e *node) { e.Invisible() }, 255, 255},
+		{"Invisible with a background", func(e *node) { e.Background(RGB(0, 0, 255)).Invisible() }, 255, 255},
+		{"Opacity(0) over a color", func(e *node) { e.TextColor(RGB(0, 0, 0)).Opacity(0) }, 255, 255},
+	} {
+		style = tc.style
+		tt.Frame()
+		if got := darkest(tt.Image()); got < tc.min || got > tc.max {
+			t.Errorf("%s: the word's darkest red is %d, want %d to %d", tc.name, got, tc.min, tc.max)
+		}
+		if !slices.Equal(word.frags, frags) || para.w != width {
+			t.Errorf("%s: the word moved to %v from %v", tc.name, word.frags, frags)
+		}
+	}
+}
+
+// The fade of an inline element reaches the elements and spans inside it,
+// whatever their own colors.
+func TestInlineFadeNested(t *testing.T) {
+	red := RGB(255, 0, 0)
+	var para *node
+	coreRender(func(c *context) {
+		para = coreText(c, "x ").Children(func() {
+			coreText(c, "").Opacity(0.5).Children(func() {
+				coreText(c, "a").TextColor(red)
+				coreRichText(c, Span{Text: "b", Color: red, Background: red}).Opacity(0)
+			})
+			coreText(c, "c").Invisible().DecorationColor(red)
+		})
+	}, 200, 100, 1)
+	a, b, cs := para.spans[1], para.spans[2], para.spans[3]
+	if a.Color != red.Alpha(0.5) {
+		t.Errorf("the red word inside a half faded one is %v", a.Color)
+	}
+	if c, ok := b.color(); !ok || c.A != 0 || b.Background.A != 0 {
+		t.Errorf("the span of a hidden word: color %v (set %v), background %v", c, ok, b.Background)
+	}
+	if c, ok := cs.decorationColor(); !ok || c.A != 0 {
+		t.Errorf("the decoration color of an invisible word is %v (set %v)", c, ok)
+	}
+	// Spans that leave their color to the text around them take it.
+	if c, ok := para.spans[0].color(); ok {
+		t.Errorf("the paragraph's own span has color %v", c)
+	}
+}
+
+// The corners and padding of an inline element round and pad its
+// background, as RichText's spans do (#2206).
+func TestInlineRadiusPadding(t *testing.T) {
+	yellow := RGB(250, 220, 40)
+	var para, match, after *node
+	build := func(pad bool) *Tester {
+		return coreNewTester(func(c *context) {
+			coreColumn(c).Padding(10).AlignItems(Start).Children(func() {
+				para = coreText(c, "Result: ").FontSize(20).Children(func() {
+					match = coreText(c, "match").Background(yellow).Radius(6)
+					if pad {
+						match.Padding(3, 8).PaddingStart(12)
+					}
+					after = coreText(c, " after")
+				})
+			})
+		}, 400, 100)
+	}
+	build(false)
+	plainAfter := after.frags[0].X
+	if s := para.spans[1]; s.Radius != 6 || s.Background != yellow || s.PaddingX != 0 || s.PaddingY != 0 {
+		t.Errorf("the span of a rounded word: %+v", s)
+	}
+
+	tt := build(true)
+	want := Span{Text: "match", Background: yellow, Radius: 6, PaddingX: 8, PaddingY: 3, PaddingStart: 4}
+	if s := para.spans[1]; s != want {
+		t.Errorf("the span of a padded word\n got %+v\nwant %+v", s, want)
+	}
+	if s := para.spans[2]; s.Radius != 0 || s.PaddingX != 0 || s.Background.A != 0 {
+		t.Errorf("the text after it takes its box: %+v", s)
+	}
+	// The padding takes room in the line: 8 on the end, 12 on the start.
+	if d := after.frags[0].X - plainAfter; d < 19 || d > 21 {
+		t.Errorf("the padding moves the text after it on by %v, want 20", d)
+	}
+	// The background is rounded: its middle is filled, its corners not.
+	img := tt.Image()
+	f := match.frags[0]
+	if c := img.RGBAAt(int(f.X+f.W/2), int(f.Y+f.H/2)); c.R != 250 || c.G != 220 {
+		t.Errorf("the middle of the background is %v", c)
+	}
+	var x0 int
+	for x := int(f.X) - 20; x < int(f.X+f.W); x++ {
+		if c := img.RGBAAt(x, int(f.Y+f.H/2)); c.R == 250 && c.G == 220 && c.B == 40 {
+			x0 = x
+			break
+		}
+	}
+	top := -1
+	for y := int(f.Y) - 10; y < int(f.Y+f.H); y++ {
+		if c := img.RGBAAt(int(f.X+f.W/2), y); c.R == 250 && c.G == 220 && c.B == 40 {
+			top = y
+			break
+		}
+	}
+	if x0 == 0 || top < 0 {
+		t.Fatalf("no background around %v", f)
+	}
+	if c := img.RGBAAt(x0, top); c.R == 250 && c.G == 220 && c.B == 40 {
+		t.Errorf("the background's top-left corner at %d,%d is filled: not rounded", x0, top)
+	}
 }

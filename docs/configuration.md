@@ -10,6 +10,7 @@ import { defineConfig } from "mygo-cli";
 
 export default defineConfig({
   name: "My App",
+  slug: "my-app",
   identifier: "com.example.myapp",
   version: "1.2.0",
   copyright: "© 2026 Example Inc.",
@@ -42,10 +43,13 @@ the fields of [the frontend](#development-and-the-frontend).
 
 | Field | Default | |
 |---|---|---|
-| `name` | the directory's name | the name users see: the app, its executable, menus, installers |
+| `name` | the directory's name | the name users see: the app, its executable, menus, installers; Windows can show another, [`windows.displayName`](#windows) |
+| `slug` | the name in lower case, with hyphens between its words, e.g. `my-app` of `My App`; Chinese characters take their most common Mandarin reading without tones, each its own word, and kana and Hangul their romanization, e.g. `yun-yin-le` of `云音乐`, `ramen` of `ラーメン` | the name of the app's files where a name must be plain ASCII: the disk images of macOS and the installers of Windows, the Linux executable, its desktop entry, icon, Debian and RPM packages and `/opt` directory, the [update archives](updates.md) of every platform, the variables of the [install scripts](distribution.md#install-scripts-for-macos-and-windows) and the MIME types the app defines; lower-case letters and digits with single hyphens between them. Set it to choose another, as `cloud-music` for `云音乐`, and keep it once the app is released (see [Linux](distribution.md#linux)) |
 | `identifier` | `com.mygo.` and the name's letters and digits, e.g. `com.mygo.myapp` | a reverse DNS name unique to the app, e.g. `com.example.myapp`; systems key preferences, permissions and registrations on it |
 | `version` | `0.1.0` | the version of the app, which `App.Version()` returns and updates compare |
 | `copyright` | | the copyright notice of the app, in its `Info.plist` (macOS) and file properties (Windows) |
+| `publisher` | the copyright notice without its "©" and years, e.g. `Example Inc.` of `© 2026 Example Inc.` | who makes the app: the publisher that Settings > Apps lists for the installed app on Windows, and its company in the file properties |
+| `license` | `license` in package.json | the SPDX license expression of the app, such as `MIT` or `Apache-2.0 WITH LLVM-exception`, which the RPM package and the PKGBUILD of Arch Linux record |
 | `icon` | `resources/icon.png` when it exists | a square PNG, ideally 1024×1024; its name with `-dev`, as `icon-dev.png`, beside it is the development app's, when it exists |
 | `main` | `.` | the Go package of the app, relative to the project |
 
@@ -68,6 +72,7 @@ New projects set `out` to `build`, apart from Vite's `dist`.
 | Field | |
 |---|---|
 | `resources` | files and directories copied into the app of every platform, next to the contents of the `resources` directory, under their base names; see [resources](distribution.md#resources), and [platform resources](distribution.md#platform-resources) for the files of one platform |
+| `resourcesExclude` | files of the `resources` directory left out of the apps: patterns of their paths there, such as `["**/*.psd", "design"]`, where `**` matches any number of directories; Go source files are always left out. See [leaving files out](distribution.md#leaving-files-out) |
 | `urlSchemes` | the URL schemes the app opens, such as `myapp` for `myapp://…`, which reach `App.OnOpenURL`; see [deep links](app.md#deep-links) |
 | `fileAssociations` | the file types the app opens, which reach `App.OnOpenFile`; see [file associations](app.md#file-associations) |
 
@@ -112,15 +117,17 @@ Signed [auto-updates](updates.md). `publicKey` and one of `github` and
 
 | Field | Default | |
 |---|---|---|
-| `icon` | | the icon as an asset catalog, an `Assets.car` or an Icon Composer `.icon`, beside the `.icns` of `icon`. See [the icon](distribution.md#name-icon-and-version) |
+| `icon` | | the icon as an asset catalog, an `Assets.car` or an Icon Composer `.icon`, beside the `.icns` of `icon`; or an `.icns` in its place. See [the icon](distribution.md#name-icon-and-version) |
 | `minimumSystemVersion` | `12.0` | the oldest macOS the app runs on |
 | `signingIdentity` | `-`, ad hoc | the identity that signs the app and its disk image, e.g. `Developer ID Application: Jane Doe (TEAMID)` |
+| `signCommand` | | instead of `codesign`, a command that signs the app bundle, with `%1` for its path, on any system, e.g. with rcodesign on Linux. See [signing off a Mac](distribution.md#signing-off-a-mac) |
 | `entitlements` | | a property list of entitlements to sign the app with |
 | `provisioningProfile` | | a profile embedded as `Contents/embedded.provisionprofile` before signing; must match the app's identifier, entitlements and signing identity; cannot be used with ad-hoc signing. See [provisioning profiles](distribution.md#provisioning-profiles) |
 | `helperEntitlements` | | property lists of entitlements for code among the resources, by its path there, e.g. `{ "bin/server": "server.entitlements.plist" }`; other code keeps the entitlements it is signed with. See [helper executables](distribution.md#helper-executables) |
+| `extensions` | | prebuilt app extensions, as a share extension, each `path`, its `.appex`, signed with its own entitlements: copied into `Contents/PlugIns/` and signed with the app's identity, keeping those entitlements; `mygo dev` leaves them out. See [app extensions](distribution.md#app-extensions) |
 | `infoPlist` | | keys added to the app's `Info.plist`, replacing MyGo's, e.g. `NSCameraUsageDescription` |
 | `dmgTitle` | `name` | the volume name of the disk image |
-| `notarize` | | notarizes production disk images: `keychainProfile`, the profile of `xcrun notarytool store-credentials`, and optionally `keychain`, the keychain holding it |
+| `notarize` | | notarizes the app and the disk image of production builds: `keychainProfile`, the profile of `xcrun notarytool store-credentials`, and optionally `keychain`, the keychain holding it |
 
 See [macOS](distribution.md#macos).
 
@@ -128,12 +135,16 @@ See [macOS](distribution.md#macos).
 
 | Field | Default | |
 |---|---|---|
+| `displayName` | `name` | the name Windows shows the app by: its Start menu and desktop shortcuts, its entry in Settings > Apps, the installer's title and messages, and the product name in the executable's file properties. The executable, its install folder and the files named after `name` or `slug` keep their names, e.g. `天气助手` for an app named `weather`, whose executable stays `weather.exe` |
+| `installDirName` | `name` | the name of the folder the installer installs the app in, `%LOCALAPPDATA%\Programs\<installDirName>`, e.g. an ASCII `ZhiLian` for an app named `智链`; the executable, the shortcuts, the entry in Settings > Apps and everything else users see keep the name. No path separators, `:*?"<>\|`, or `.` and `..`. Changing it moves new installs only. See [the installer](distribution.md#the-installer) |
 | `certificate` | | a code signing certificate (`.pfx`) for the executable, the unsigned executables and libraries among the resources, and the installer; its password comes from `MYGO_WINDOWS_CERTIFICATE_PASSWORD` |
 | `signCommand` | | instead of `certificate`, a command that signs a file, with `%1` for its path |
 | `timestampUrl` | `http://timestamp.digicert.com` | the time stamping server of `certificate` |
 | `userData` | | folders of the user's data under `$APPDATA` or `$LOCALAPPDATA`, such as `"$APPDATA\\My App"`, that the app alone uses and the uninstaller offers to delete: a checkbox, not checked by default; a silent uninstall (`/S`) keeps them unless it is given `/PURGE`. The deletion is all or nothing: when a file in them is in use, or a link or folder on the way to one of them cannot be checked, nothing is deleted and the uninstall stops, so that it can run again |
 | `userDataNote` | | one line of plain text on the uninstaller's page, saying what the folders hold, e.g. "Your vault and your cloud login credentials will be deleted."; it needs `userData`, and is at most 120 characters |
 | `language` | `en` | the language of the installer and of its uninstaller, as a tag such as `zh-Hans`, for an app without translations (`i18n`); an app with them has its own languages |
+| `installerInclude` | | an NSIS script that the installer includes, e.g. `build/installer.nsh`, whose `customInit`, `customInstall`, `customUnInstallBefore` and `customUnInstall` macros run when the installer starts, at the end of the install, in the uninstall right after closing the app (before deleting shortcuts and registry keys), and in the uninstall before the app's folder is removed; `customUnPage` adds an uninstaller page before the confirm page, and `customUnConfirmShow` and `customUnConfirmLeave` run on the confirm page. See [installer hooks](distribution.md#installer-hooks) |
+| `packageIdentity` | | external-location MSIX (sparse) package identity (`{ name, publisher, applicationId }`) declared as an `<msix>` element in the embedded Win32 application manifest |
 
 See [Windows](distribution.md#windows).
 
@@ -141,14 +152,51 @@ See [Windows](distribution.md#windows).
 
 | Field | Default | |
 |---|---|---|
-| `maintainer` | `author` in package.json, else `name` | `Name <email>`, the maintainer of the Debian package |
-| `comment` | | a short description, for the desktop entry and the package |
+| `maintainer` | `author` in package.json, else `name` | `Name <email>`, the maintainer of the Debian and RPM packages and of the PKGBUILD |
+| `comment` | | a short description, for the desktop entry and the packages |
 | `categories` | `["Utility"]` | the categories of the desktop entry, which place it in application menus |
-| `depends` | | Debian packages the app needs besides GTK and WebKitGTK |
-| `webview` | `true` | `false` for an app that shows no web page, as one of native UI: the Debian package depends on GTK alone, and install.sh and `mygo doctor` do not ask for WebKitGTK |
-| `command` | none | a command that runs the app: `/usr/bin/<command>` from the Debian package, `~/.local/bin/<command>` from install.sh |
+| `depends` | | packages the app needs besides GTK and WebKitGTK, by package format (`deb`, `rpm` and `arch`), or as a list of Debian packages mapped to the Arch Linux and RPM packages MyGo knows |
+| `webview` | `true` | `false` for an app that shows no web page, as one of native UI: the Debian and RPM packages and the PKGBUILD depend on GTK alone, and install.sh and `mygo doctor` do not ask for WebKitGTK |
+| `command` | none | a command that runs the app, or a list of names, as `["my-app", "ma"]`, which adds a short one: `/usr/bin/<command>` from the Debian and RPM packages and the PKGBUILD, `~/.local/bin/<command>` from install.sh, for each |
+| `formats` | `["deb", "rpm", "pkgbuild"]` | the packages `mygo build` writes, of `deb`, `rpm` and `pkgbuild`; the archive with install.sh is always written, as install.sh updates the app from it and the PKGBUILD packages it, so `[]` writes it alone |
 
 See [Linux](distribution.md#linux).
+
+## ios
+
+| Field | Default | |
+|---|---|---|
+| `minimumSystemVersion` | `"17.0"` | the oldest iOS the app runs on |
+| `team` | | the ID of the Apple developer team that signs the app for devices |
+| `provisioningProfile` | the installed one that best fits | the profile to sign with: its name, UUID or the path of a `.mobileprovision` |
+| `distribution` | `"app-store"` | what the build is for: `app-store` (and TestFlight), `ad-hoc`, `development` or `enterprise` |
+| `buildNumber` | `version` | `CFBundleVersion`, which must grow with every upload of a version |
+| `orientations` | both | the orientations the app turns to on iPhones, `portrait` and `landscape`; iPads take every one |
+| `multipleWindows` | `false` | lets `WindowOptions.OwnScene` open windows of the system's own on iPad |
+| `associatedDomains` | | the hosts of universal links, as `example.com`, which reach `App.OnOpenURL`; the profile needs the capability Associated Domains |
+| `launchScreen` | | what shows as the app launches: `background`, a color, and `image`, a file |
+| `backgroundModes` | | the app's `UIBackgroundModes`, as `audio`, with those its plugins ask for |
+| `extensions` | | prebuilt app extensions, as a Network Extension, each `path`, its `.appex`, and `provisioningProfile`: copied into `PlugIns/` and signed with their own profiles (see [App extensions](mobile/building.md#app-extensions)) |
+| `infoPlist` | | extra keys of Info.plist, which replace MyGo's own, as usage descriptions |
+
+## android
+
+| Field | Default | |
+|---|---|---|
+| `identifier` | `identifier` | the Android app's package, for one settled before, as an app moving to MyGo that updates the one it replaces: Android builds, their development app and Google Play's uploads use it, the other platforms `identifier` |
+| `minSdk` | `26` | the oldest Android API level the app runs on |
+| `versionCode` | from `version` | the integer version Google Play orders uploads by: major × 10000 + minor × 100 + patch |
+| `permissions` | | permissions the manifest declares besides INTERNET and notifications, as `CAMERA` |
+| `keystore` | the debug key | the keystore of the upload key that signs release builds, its passwords from `MYGO_ANDROID_KEYSTORE_PASSWORD` and `MYGO_ANDROID_KEY_PASSWORD` |
+| `keyAlias` | | the alias of the upload key in the keystore |
+| `appLinks` | | the domains the app opens links of, as `example.com` |
+| `adaptiveIcon` | | the launcher's icon, in layers: `foreground`, a square PNG, and `background`, a color |
+| `splash` | the theme's | the color that shows as the app launches, as `#102030` |
+| `extractNativeLibs` | `false` | extracts the native libraries on install, so the app can exec an executable it ships as `lib<name>.so` (see [Executables](mobile/building.md#executables)) |
+| `abis` | all three | the ABIs the app is built for, as `arm64`, `arm` or `amd64`: for native modules with prebuilt libraries for some only, as an executable (see [Executables](mobile/building.md#executables)) |
+| `v1Signing` | `false` | signs the APK with the JAR signature (v1) too, which some phones' installers still ask for |
+
+See [Building and publishing for phones](mobile/building.md).
 
 ## Computed configuration
 

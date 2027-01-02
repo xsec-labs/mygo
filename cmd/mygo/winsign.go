@@ -17,6 +17,19 @@ import (
 
 // Windows configures Windows packaging.
 type Windows struct {
+	// DisplayName is the name Windows shows the app by when it is not
+	// name: its Start menu and desktop shortcuts, its entry in Settings >
+	// Apps, the installer's title and messages, and the product name of
+	// the executable's file properties. The executable, the install folder
+	// and the files that name or slug names keep their names, so that an
+	// app named "weather" shows as "天气助手" (default: name).
+	DisplayName string `json:"displayName"`
+	// InstallDirName is the name of the folder the installer installs the
+	// app in, in %LOCALAPPDATA%\Programs, when it is not name, e.g. an ASCII
+	// "ZhiLian" for an app named "智链"; the shortcuts and everything else
+	// Windows shows keep the name. Changing it moves new installs only:
+	// an installed app is updated in its folder (default: name).
+	InstallDirName string `json:"installDirName"`
 	// Certificate is a code signing certificate (.pfx) to sign the
 	// executable, the installer and its uninstaller with, which keeps
 	// SmartScreen from warning users; signing the uninstaller needs NSIS
@@ -51,6 +64,30 @@ type Windows struct {
 	// (i18n): an app with them has its own languages in the installer. The
 	// default is English.
 	Language string `json:"language"`
+	// InstallerInclude is an NSIS script of the app's own that the
+	// installer includes, e.g. "build/installer.nsh". The macros it
+	// defines among customInit, customInstall, customUnInstallBefore and
+	// customUnInstall run when the installer starts, at the end of the
+	// install, in the uninstall right after un.CloseApp (before deleting
+	// shortcuts and registry keys), and in the uninstall before the app's
+	// folder is removed; customUnPage, customUnPageLeave,
+	// customUnConfirmShow and customUnConfirmLeave make and handle the
+	// uninstaller's pages (see nsisHooks).
+	InstallerInclude string `json:"installerInclude"`
+	// PackageIdentity is an external-location MSIX (sparse) package that
+	// the app registers apart: the executable's manifest names it in an
+	// <msix> element, so that Windows gives the executable its identity, as
+	// widgets and other package-only APIs need.
+	PackageIdentity *WindowsPackageIdentity `json:"packageIdentity"`
+}
+
+// WindowsPackageIdentity is an external-location MSIX package, as its
+// AppxManifest.xml names it: its Identity's Name and Publisher, and the Id
+// of its Application for the executable.
+type WindowsPackageIdentity struct {
+	Name          string `json:"name"`
+	Publisher     string `json:"publisher"`
+	ApplicationID string `json:"applicationId"`
 }
 
 func (w *Windows) signs() bool { return w.Certificate != "" || w.SignCommand != "" }
@@ -64,16 +101,7 @@ func signWindows(c *Config, file string) error {
 func signWindowsFile(c *Config, file string) error {
 	w := c.Windows
 	if w.SignCommand != "" {
-		// Not shown: the command may hold credentials.
-		cmd := shellCommand(c.root, strings.ReplaceAll(w.SignCommand, "%1", shellQuote(file)))
-		out, errOut := labeledOutput(cmd, "sign")
-		err := waited(cmd.Run())
-		out.flush()
-		errOut.flush()
-		if err != nil {
-			return fmt.Errorf("windows.signCommand: %w", err)
-		}
-		return nil
+		return runSignCommand(c, "windows.signCommand", w.SignCommand, file)
 	}
 	password := os.Getenv("MYGO_WINDOWS_CERTIFICATE_PASSWORD")
 	cert := c.path(w.Certificate)

@@ -55,6 +55,31 @@ func TestFlyoutOptions(t *testing.T) {
 	}
 }
 
+// TestFlyoutGlass passes a flyout's glass and corners to its window.
+func TestFlyoutGlass(t *testing.T) {
+	parent, _ := testWindow(t, WindowOptions{})
+	_, fw := testFlyout(t, FlyoutOptions{Parent: parent, Vibrancy: VibrancyGlassClear, CornerRadius: 12, Content: ui.View(func(c *ui.Context) {})})
+	if o := fw.Opts; o.Vibrancy != "glass-clear" || o.Flyout == nil || o.Flyout.Radius != 12 {
+		t.Errorf("vibrancy %q, flyout %+v", o.Vibrancy, o.Flyout)
+	}
+}
+
+// TestFlyoutBackgroundColor checks that a flyout's BackgroundColor reaches
+// its window and follows the theme, and makes it opaque.
+func TestFlyoutBackgroundColor(t *testing.T) {
+	parent, _ := testWindow(t, WindowOptions{})
+	light, dark := platform.Color{R: 0xf6, G: 0xf7, B: 0xf9, A: 255}, platform.Color{R: 0x0f, G: 0x11, B: 0x15, A: 255}
+	_, fw := testFlyout(t, FlyoutOptions{Parent: parent, BackgroundColor: "light-dark(#f6f7f9, #0f1115)", Content: ui.View(func(c *ui.Context) {})})
+	if o := fw.Opts; o.Transparent || o.BackgroundColor == nil || *o.BackgroundColor != light {
+		t.Errorf("background options %+v, want opaque %v", o, light)
+	}
+	Theme.SetSource(ThemeDark)
+	defer Theme.SetSource(ThemeSystem)
+	if fw.Background != dark {
+		t.Errorf("dark background %v, want %v", fw.Background, dark)
+	}
+}
+
 func TestFlyoutPlacement(t *testing.T) {
 	parent, pw := testWindow(t, WindowOptions{X: 100, Y: 100, Width: 400, Height: 300})
 	anchor := Rectangle{X: 10, Y: 20, Width: 80, Height: 24}
@@ -114,6 +139,7 @@ func TestFlyoutValidation(t *testing.T) {
 	parent, _ := testWindow(t, WindowOptions{})
 	expectPanic("no parent", func() { NewFlyout(FlyoutOptions{}) })
 	expectPanic("unknown placement", func() { NewFlyout(FlyoutOptions{Parent: parent, Placement: "below"}) })
+	expectPanic("invalid background", func() { NewFlyout(FlyoutOptions{Parent: parent, BackgroundColor: "nope"}) })
 }
 
 // TestFlyoutEscape closes a flyout on an Escape its page did not handle,
@@ -148,6 +174,42 @@ func TestFlyoutEscape(t *testing.T) {
 	}
 }
 
+// TestFlyoutWebViewEscape checks that an Escape the page of a web view in
+// a flyout of native UI leaves closes the flyout, as one in the native UI.
+func TestFlyoutWebViewEscape(t *testing.T) {
+	parent, _ := testWindow(t, WindowOptions{})
+	var v *WebView
+	fl, fw := testFlyout(t, FlyoutOptions{Parent: parent, Width: 150, Height: 100, Focusable: true, Content: ui.View(func(c *ui.Context) {
+		if v != nil {
+			ui.WebView(c, v).Fill()
+		}
+	})})
+	s := fw.FakeSurface()
+	v, err := fl.NewWebView(WebViewOptions{Page: PageOptions{Untrusted: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fv := s.WebViews()[0]
+	frame := func() {
+		fl.Invalidate()
+		onMain(func() {})
+		onMain(func() { s.Frame() })
+	}
+	frame()
+	v.Focus()
+	onMain(func() { fv.UnhandledKey(0, platform.KeyJ) })
+	frame()
+	if fl.IsDestroyed() {
+		t.Fatal("J the page left closed the flyout")
+	}
+	onMain(func() { fv.UnhandledKey(0, platform.KeyEscape) })
+	frame()
+	onMain(func() {}) // the close posted after the key
+	if !fl.IsDestroyed() {
+		t.Error("Escape the page left did not close the flyout")
+	}
+}
+
 func TestTrayFlyout(t *testing.T) {
 	tray, err := NewTray(TrayOptions{})
 	if err != nil {
@@ -174,6 +236,49 @@ func TestTrayFlyout(t *testing.T) {
 	}()
 }
 
+// TestFlyoutModalWindow opens a window modal to a flyout, a tray's too:
+// centered over it, in the work area, and closing with it.
+func TestFlyoutModalWindow(t *testing.T) {
+	parent, _ := testWindow(t, WindowOptions{X: 100, Y: 100, Width: 400, Height: 300})
+	fl, fw := testFlyout(t, FlyoutOptions{Parent: parent, Anchor: Rectangle{X: 10, Y: 20, Width: 80, Height: 24}, Gap: 4, Width: 200, Height: 100, Focusable: true})
+	dialog, dw := testWindow(t, WindowOptions{Parent: fl, Modal: true, Width: 300, Height: 200})
+	if dw.Opts.Parent != platform.Window(fw) || !dw.Opts.Modal || dw.Opts.Center {
+		t.Errorf("modal window's options %+v, want modal to the flyout, placed", dw.Opts)
+	}
+	if got := dialog.Bounds(); got != (Rectangle{X: 110 - 50, Y: 148 - 50, Width: 300, Height: 200}) {
+		t.Errorf("modal window at %+v, want centered over the flyout at %+v", got, fl.Bounds())
+	}
+	if dialog.Parent() != fl {
+		t.Errorf("modal window's parent %v", dialog.Parent())
+	}
+	// A position of its own stays.
+	placed, _ := testWindow(t, WindowOptions{Parent: fl, Modal: true, X: 300, Y: 400, Width: 300, Height: 200})
+	if got := placed.Bounds(); got.X != 300 || got.Y != 400 {
+		t.Errorf("modal window with a position at %+v", got)
+	}
+	fl.Close()
+	if !dialog.IsDestroyed() || !placed.IsDestroyed() {
+		t.Errorf("closing the flyout left its modal windows: %v, %v", dialog.IsDestroyed(), placed.IsDestroyed())
+	}
+
+	tray, err := NewTray(TrayOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tray.Destroy()
+	panel, _ := testFlyout(t, FlyoutOptions{Tray: tray, Placement: PlacementBottom, Gap: 2, Width: 300, Height: 200, Focusable: true})
+	// Centered over the flyout below the icon, it would cross the top
+	// and the right edge of the work area.
+	confirm, _ := testWindow(t, WindowOptions{Parent: panel, Modal: true, Width: 500, Height: 300})
+	if got := confirm.Bounds(); got != (Rectangle{X: 1440 - 500, Y: 25, Width: 500, Height: 300}) {
+		t.Errorf("modal window of a tray's flyout at %+v, want in the work area", got)
+	}
+	panel.Close()
+	if !confirm.IsDestroyed() {
+		t.Error("closing the tray's flyout left its modal window")
+	}
+}
+
 // TestTrayID names the icons that have an ID, so that macOS keeps where
 // the user put each of an app's icons.
 func TestTrayID(t *testing.T) {
@@ -187,6 +292,22 @@ func TestTrayID(t *testing.T) {
 	}
 	if got := fb.TrayIDs()[before:]; !slices.Equal(got, []string{"cpu", "memory"}) {
 		t.Errorf("the icons were named %q", got)
+	}
+}
+
+// TestTrayMonospacedTitle asks for the monospaced font of the titles that
+// want it, and of no others.
+func TestTrayMonospacedTitle(t *testing.T) {
+	before := fb.MonospacedTrayTitles()
+	for _, mono := range []bool{false, true, false} {
+		tray, err := NewTray(TrayOptions{Title: "1.3M", MonospacedTitle: mono})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tray.Destroy()
+	}
+	if got := fb.MonospacedTrayTitles() - before; got != 1 {
+		t.Errorf("%d titles of 3 were monospaced, want 1", got)
 	}
 }
 

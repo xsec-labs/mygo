@@ -85,6 +85,12 @@ type Options struct {
 	// to a UTF-8 locale when no locale is set, as when the app starts from
 	// the Finder.
 	Env []string
+	// ShellIntegration marks a local zsh's prompt so resizing can clear its
+	// old layout before zsh redraws it, including right and multiline prompts.
+	// User startup files are sourced normally and are never modified. Other
+	// local shells are unchanged. With Conn, the source must supply OSC 133
+	// prompt markers and redraw its prompt on resize.
+	ShellIntegration bool
 	// Conn connects the terminal to something other than a program, such
 	// as a remote shell: what the terminal reads from it shows, and what
 	// is typed is written to it. Command, Dir and Env are then ignored. A
@@ -110,6 +116,11 @@ type Options struct {
 	// from where it thinks it is, would land elsewhere, as the server's
 	// screen would show to the next client attaching.
 	ResizeByConn bool
+	// NoExitMessage leaves out the dim line the terminal writes on its
+	// screen when the program ends, "[Process exited]" ("[Disconnected]"
+	// with Conn), for an app that says so itself or closes the view.
+	// OnExit, Done and ExitCode are the same either way.
+	NoExitMessage bool
 
 	// Font is the font of the text: the system's monospaced font at 13
 	// DIPs when zero.
@@ -128,6 +139,9 @@ type Options struct {
 	// Scrollback is about how many bytes of output the terminal keeps above
 	// the screen: 10 MB when zero, none when negative.
 	Scrollback int
+	// ScrollMultiplier scales how far the wheel and the touchpad scroll, as
+	// Ghostty's mouse-scroll-multiplier. SetScrollMultiplier changes it.
+	ScrollMultiplier ScrollMultiplier
 	// OptionAsAlt makes Option on macOS the Alt key of programs (Meta),
 	// rather than the key that types accented letters and symbols.
 	OptionAsAlt bool
@@ -230,12 +244,12 @@ type Options struct {
 	// OpenLink takes what a Command+click (Control+click elsewhere)
 	// opens: a hyperlink (OSC 8), a URL printed as text, or, only with
 	// OpenLink set, a file path printed as text (absolute, ~/, ./ or ../,
-	// one with a slash, or a file name with an extension), as printed, a
-	// :line:col suffix included; a relative one is the program's, as of
-	// Dir. It runs on the main thread and reports whether it opened the
-	// link; a hyperlink or a URL it leaves, or every one when it is nil,
-	// opens with the system (Context.OpenURL), and a path it leaves does
-	// nothing.
+	// one with a slash, a Windows one from its drive, as D:\dev\main.go,
+	// or a file name with an extension), as printed, a :line:col suffix
+	// included; a relative one is the program's, as of Dir. It runs on
+	// the main thread and reports whether it opened the link; a hyperlink
+	// or a URL it leaves, or every one when it is nil, opens with the
+	// system (Context.OpenURL), and a path it leaves does nothing.
 	OpenLink func(link string) bool
 	// OnPaste sees a paste of the clipboard (ActionPaste's keys, a Paste
 	// menu item, a secondary click with RightClickPaste) before the
@@ -245,6 +259,12 @@ type Options struct {
 	// the clipboard's files or image (d.Files, transfer.PNG) for a remote
 	// program, then pastes their paths with Paste.
 	OnPaste func(d transfer.Data) bool
+	// OnDrop sees the paths of files dropped on the terminal before it
+	// pastes them, escaped for a shell, on the main thread, and reports
+	// whether it took the drop; a drop taken sends nothing, as when an app
+	// uploads the files for a remote program, then pastes their paths
+	// there with Paste.
+	OnDrop func(paths []string) bool
 	// OnKey sees a key press before Keybinds and before the terminal
 	// encodes it, on the main thread, and reports whether it took the key;
 	// a key taken sends nothing, neither the text it types nor its
@@ -253,9 +273,11 @@ type Options struct {
 	// it, as does what it sends with Send. A key that only types text may
 	// come as its text alone, as on Linux, which OnKey does not see.
 	OnKey func(mods ui.Modifiers, key ui.Key) bool
-	// OnScroll sees the wheel scroll the view by whole rows, negative up,
-	// before the terminal scrolls its scrollback, on the main thread, and
-	// reports whether it took the scroll; a scroll taken moves nothing. It
+	// OnScroll sees the wheel scroll the view by whole rows, negative up
+	// (a mouse wheel's notch is three, or on Windows as many as its "lines
+	// to scroll" setting asks), before the terminal scrolls its
+	// scrollback, on the main thread, and reports whether it took the
+	// scroll; a scroll taken moves nothing. It
 	// is not asked while a program takes the wheel: as the mouse, unless
 	// Shift is held, or, on a full-screen program's screen, as arrow keys
 	// (alternate scroll, which "\x1b[?1007l" turns off). It suits a Conn
@@ -344,6 +366,34 @@ const (
 	CursorBar
 	CursorUnderline
 )
+
+// ScrollMultiplier scales scrolling (Options.ScrollMultiplier), as
+// Ghostty's mouse-scroll-multiplier = precision:…,discrete:….
+type ScrollMultiplier struct {
+	// Precision scales a touchpad's scrolling, and other scrolling by
+	// distance: 1 when zero.
+	Precision float32
+	// Discrete is how many rows a notch of a mouse wheel scrolls: 3 when
+	// zero. On Windows, which sends notches as lines of its "lines to
+	// scroll" setting, it scales those as 3 would be the setting's.
+	Discrete float32
+}
+
+// rows turns the DIPs a scroll event moved into the rows it scrolls, with
+// cells ch DIPs high, on goos.
+func (m ScrollMultiplier) rows(dy, ch float32, precise bool, goos string) float32 {
+	if precise {
+		if m.Precision > 0 {
+			dy *= m.Precision
+		}
+		return dy / ch
+	}
+	rows := wheelRows(dy, goos)
+	if m.Discrete > 0 {
+		rows *= m.Discrete / 3
+	}
+	return rows
+}
 
 // CopyOnSelect is where a selection is copied as it ends
 // (Options.CopyOnSelect).
@@ -476,6 +526,11 @@ type Terminal struct {
 	events  events
 	closed  bool
 	clipOut []string // what programs copied, for the view to write
+	// prompt is guarded by mu too; shellDir is immutable after New and removed
+	// once the program exits, including a terminal closed before it starts.
+	prompt   promptTracker
+	shellDir string
+
 	// clipForward are reads of the clipboard for a Mirror to pass on, with
 	// ClipboardForward: whether each is of the primary selection. The
 	// first Mirror to frame takes them, as one terminal answers a read.
@@ -504,6 +559,9 @@ type Terminal struct {
 	proc   *pty.PTY
 	launch *pty.Options
 	timer  *time.Timer // starts the program when no view does
+	// fg is the process group last seen in the foreground of proc's
+	// terminal (see resetLeftModes).
+	fg int
 
 	srcOnce sync.Once
 	srcErr  error
@@ -620,6 +678,9 @@ func New(opts Options) (*Terminal, error) {
 	if opts.Conn != nil {
 		t.src = opts.Conn
 		t.quoting = quotingFor(runtime.GOOS, "")
+		if opts.ShellIntegration {
+			t.term.Write([]byte(promptRedraw))
+		}
 		t.run()
 		return t, nil
 	}
@@ -635,6 +696,18 @@ func New(opts Options) (*Terminal, error) {
 		dir, _ = os.UserHomeDir()
 	}
 	t.launch = &pty.Options{Path: path, Args: args, Dir: dir, Env: environment(opts.Env)}
+	if opts.ShellIntegration && filepath.Base(path) == "zsh" {
+		t.launch.Env, t.shellDir, err = zshEnvironment(t.launch.Env)
+		if err != nil {
+			t.rs.Free()
+			t.term.Free()
+			return nil, err
+		}
+		t.term.Write([]byte(promptRedraw))
+	} else {
+		// Other shells may not redraw their prompts: theirs stay.
+		t.opts.ShellIntegration = false
+	}
 	if runtime.GOOS == "windows" {
 		// ConPTY keeps a screen of its own, which a resize pulling rows
 		// back from the scrollback would disagree with.
@@ -779,6 +852,10 @@ func (t *Terminal) write(p []byte) {
 	var ev events
 	var title string
 	if t.term != nil {
+		if t.opts.ShellIntegration {
+			t.prompt.feed(p)
+		}
+		t.resetLeftModes()
 		t.term.Write(p)
 		ev, t.events = t.events, events{}
 		if ev.title {
@@ -788,6 +865,31 @@ func (t *Terminal) write(p []byte) {
 	t.mu.Unlock()
 	t.fire(ev, title)
 	t.redraw()
+}
+
+// leftModes turns off what a program asks of the terminal for itself, as
+// a full-screen one does: reports of the mouse, of focus and of keys in
+// the kitty keyboard protocol or with modifyOtherKeys, and a hidden
+// cursor. The shell's own bracketed pastes stay.
+const leftModes = "\x1b[?9;1000;1002;1003;1004;1005;1006;1015;1016l\x1b[=0;1u\x1b[>4;0m\x1b[?25h"
+
+// resetLeftModes turns off leftModes when the program's shell takes its
+// terminal back from a job, which a program killed (or crashed) leaves on:
+// otherwise the shell gets the mouse's and keys' reports as text. A job
+// that ends well turned them off already. It runs with t.mu held, before
+// the output that follows, so that the shell sets what it wants again.
+func (t *Terminal) resetLeftModes() {
+	if t.proc == nil {
+		return
+	}
+	fg := t.proc.Foreground()
+	if fg == 0 {
+		return
+	}
+	if fg != t.fg && fg == t.proc.Pid() && t.fg != 0 {
+		t.term.Write([]byte(leftModes))
+	}
+	t.fg = fg
 }
 
 func (t *Terminal) fire(ev events, title string) {
@@ -815,7 +917,7 @@ func (t *Terminal) ended() {
 		t.code.Store(int64(code))
 	}
 	t.mu.Lock()
-	if t.term != nil && !t.closed {
+	if t.term != nil && !t.closed && !t.opts.NoExitMessage {
 		msg := "[Process exited]"
 		if code := t.code.Load(); code != 0 {
 			msg = fmt.Sprintf("[Process exited with code %d]", code)
@@ -835,6 +937,9 @@ func (t *Terminal) ended() {
 // finish closes Done and calls OnExit, once.
 func (t *Terminal) finish() {
 	t.doneOnce.Do(func() {
+		if t.shellDir != "" {
+			os.RemoveAll(t.shellDir)
+		}
 		close(t.done)
 		t.in.close()
 		if t.opts.OnExit != nil {
@@ -914,6 +1019,14 @@ func (t *Terminal) zoom(z Zoom) {
 func (t *Terminal) SetCopyOnSelect(c CopyOnSelect) {
 	t.mu.Lock()
 	t.opts.CopyOnSelect = c
+	t.mu.Unlock()
+}
+
+// SetScrollMultiplier changes how far the wheel and the touchpad scroll,
+// as Options.ScrollMultiplier.
+func (t *Terminal) SetScrollMultiplier(m ScrollMultiplier) {
+	t.mu.Lock()
+	t.opts.ScrollMultiplier = m
 	t.mu.Unlock()
 }
 
@@ -1210,6 +1323,18 @@ func (t *Terminal) resize(s gridSize) {
 	}
 	if s == t.size {
 		return
+	}
+	// zsh redraws its prompt on SIGWINCH. Clear it at the old width first:
+	// reflowing right-prompt padding would otherwise create extra prompt rows
+	// that zsh's cursor movements cannot erase. Command output still reflows.
+	// Ghostty clears it on a resize, which to the same size does nothing:
+	// the rows change first, or grow by one when they stay.
+	if t.opts.ShellIntegration && t.prompt.atPrompt && !t.term.AltScreen() && s.cols != t.size.cols {
+		rows := s.rows
+		if rows == t.size.rows {
+			rows++
+		}
+		t.term.Resize(t.size.cols, rows, s.cellW, s.cellH)
 	}
 	t.size = s
 	t.term.Resize(s.cols, s.rows, s.cellW, s.cellH)

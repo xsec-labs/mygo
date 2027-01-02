@@ -51,6 +51,48 @@ func TestSelectableContainerMultiClick(t *testing.T) {
 	}
 }
 
+// TestSelectableTripleClickSelectsParagraph checks that a triple click
+// selects the paragraph to its newline, not the line it wrapped onto, and
+// that its drag extends by paragraphs, in a container and on a Text alone.
+func TestSelectableTripleClickSelectsParagraph(t *testing.T) {
+	const first = "The first paragraph is long enough to wrap onto lines of its own.\n"
+	const s = first + "Second.\nThird one."
+	for _, shared := range []bool{true, false} {
+		tt := coreNewTester(func(c *context) {
+			col := coreColumn(c).Width(160)
+			if shared {
+				col.Selectable().Children(func() { coreText(c, s) })
+			} else {
+				col.Children(func() { coreText(c, s).Selectable() })
+			}
+		}, 300, 400)
+		at := strings.Index(first, "lines") // ASCII: bytes are runes
+		if ed := tt.rt.texts[0].editor; ed.layout.LineAt(at) == 0 {
+			t.Fatalf("shared %v: %q did not wrap before %d", shared, first, at)
+		}
+		x, y := selectableAt(t, tt, s, at)
+		tt.clicks = platform.ClickCounter{}
+		for range 3 {
+			tt.ClickAt(x, y)
+		}
+		tt.Key(Cmd, KeyC)
+		if tt.Clipboard() != first {
+			t.Fatalf("shared %v: a triple click copied %q, want %q", shared, tt.Clipboard(), first)
+		}
+		tt.clicks = platform.ClickCounter{}
+		tt.ClickAt(x, y)
+		tt.ClickAt(x, y)
+		tt.Press(x, y)
+		x, y = selectableAt(t, tt, s, len(s)-2)
+		tt.Move(x, y)
+		tt.Release(x, y)
+		tt.Key(Cmd, KeyC)
+		if tt.Clipboard() != s {
+			t.Fatalf("shared %v: a triple click's drag copied %q, want %q", shared, tt.Clipboard(), s)
+		}
+	}
+}
+
 func TestSelectableContainerOrderAndOverlap(t *testing.T) {
 	tt := coreNewTester(func(c *context) {
 		coreBox(c).Selectable().Size(300, 150).Children(func() {
@@ -489,6 +531,37 @@ func TestSelectableTextContextMenu(t *testing.T) {
 	}
 }
 
+// A link's ContextMenu in selectable text opens on that text: EditItems adds its Copy and Select
+// All, and Copy copies the selection, which the right click on the link keeps.
+func TestLinkContextMenuEditItems(t *testing.T) {
+	tt := coreNewTester(func(c *context) {
+		coreColumn(c).Padding(20).Selectable().ContextMenu(func(m *Menu) { m.Item("Quote") }).Children(func() {
+			coreText(c, "Read the ").Children(func() {
+				coreLink(c, "guide", "").ContextMenu(func(m *Menu) {
+					m.Item("Copy Link")
+					m.Separator()
+					m.EditItems()
+				})
+				coreText(c, " first.")
+			})
+		})
+	}, 300, 100)
+	selectBetween(t, tt, "Read the guide first.", 0, "Read the guide first.", 4)
+	if err := tt.RightClick("guide"); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"Copy Link", "-", "Copy", "-", "Select All"}; !slices.Equal(tt.Menu(), want) {
+		t.Fatalf("menu %q, want %q", tt.Menu(), want)
+	}
+	if err := tt.ChooseMenuItem("Copy"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if got := tt.Clipboard(); got != "Read" {
+		t.Errorf("Copy copied %q", got)
+	}
+}
+
 // EditItems in a text input's ContextMenu adds its editing items, which edit it.
 func TestTextInputContextMenuEditItems(t *testing.T) {
 	value := "hello"
@@ -736,5 +809,101 @@ func TestContentTransitionSelectionPaintOrder(t *testing.T) {
 			t.Errorf("numeric %v: transition lost the selection", numeric)
 		}
 		tt.rt.close()
+	}
+}
+
+// TestSelectableSelecting checks that Selecting holds while the pointer
+// selects text, in a container and on a paragraph alone, turns false as
+// it lets go with the selection made, and keeps the text selectable.
+func TestSelectableSelecting(t *testing.T) {
+	const first, second = "Alpha beta", "Gamma delta"
+	for _, shared := range []bool{true, false} {
+		var selecting bool
+		tt := coreNewTester(func(c *context) {
+			if shared {
+				selecting = coreColumn(c).Selectable().Padding(12).Gap(8).Children(func() {
+					coreText(c, first)
+					coreText(c, second)
+				}).Selecting()
+			} else {
+				selecting = coreText(c, first+"\n"+second).Selectable().Selecting()
+			}
+		}, 300, 150)
+		from, to, at := first, second, 3
+		if !shared {
+			from, to, at = first+"\n"+second, first+"\n"+second, len(first)+4
+		}
+		x0, y0 := selectableAt(t, tt, from, 2)
+		x1, y1 := selectableAt(t, tt, to, at)
+		if selecting {
+			t.Fatalf("shared=%v: selecting before a press", shared)
+		}
+		tt.Press(x0, y0)
+		if !selecting {
+			t.Errorf("shared=%v: not selecting while pressed", shared)
+		}
+		tt.Move(x1, y1)
+		if !selecting {
+			t.Errorf("shared=%v: not selecting while dragging", shared)
+		}
+		tt.Release(x1, y1)
+		if selecting {
+			t.Errorf("shared=%v: still selecting after the release", shared)
+		}
+		tt.Key(Cmd, KeyC)
+		if want := "pha beta\nGam"; tt.Clipboard() != want {
+			t.Errorf("shared=%v: copied %q, want %q", shared, tt.Clipboard(), want)
+		}
+	}
+}
+
+// A selection stays drawn while the context menu drawn in the window, opened
+// on it, holds the focus, as a native menu leaves it; Escape gives it back.
+func TestSelectionShowsUnderItsPopoverMenu(t *testing.T) {
+	highlight := RGB(255, 200, 0)
+	tt := coreNewTester(func(c *context) {
+		coreColumn(c).Padding(20).Children(func() {
+			col := coreColumn(c).Selectable().SelectionColor(highlight).Children(func() { coreText(c, "Selected words") })
+			col.PopoverMenu(func(m *Menu) {
+				m.Item("Quote")
+				m.EditItems()
+			})
+		})
+	}, 300, 300)
+	// The left of the selected words, which the menu opened right of them never covers.
+	painted := func() bool {
+		r, _ := tt.Find("Selected words")
+		img := tt.Image()
+		for y := int(r.Y); y < int(r.Y+r.H/2-1); y++ {
+			for x := int(r.X); x < int(r.X+r.W*0.25); x++ {
+				if p := img.RGBAAt(x, y); p.R == highlight.R && p.G == highlight.G && p.B == highlight.B {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	selectBetween(t, tt, "Selected words", 0, "Selected words", 14)
+	if !painted() {
+		t.Fatal("the selection is not drawn")
+	}
+	r, _ := tt.Find("Selected words")
+	tt.RightClickAt(r.X+r.W*0.3, r.Y+r.H/2)
+	tt.Frame()
+	if len(tt.Menu()) == 0 {
+		t.Fatal("no menu")
+	}
+	if !painted() {
+		t.Error("the selection is not drawn under its menu")
+	}
+	tt.Key(0, KeyDown) // the menu keeps the keys
+	tt.Key(0, KeyEscape)
+	tt.Frame()
+	tt.Frame()
+	if len(tt.Menu()) != 0 {
+		t.Errorf("Escape left the menu open: %q", tt.Menu())
+	}
+	if !painted() {
+		t.Error("the selection is not drawn after the menu")
 	}
 }

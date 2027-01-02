@@ -1,12 +1,10 @@
-//go:build linux && (amd64 || arm64)
+//go:build linux && !android && (amd64 || arm64)
 
 package linux
 
 import (
-	"bytes"
 	"context"
 	"errors"
-	"io"
 	"net/http"
 	"strconv"
 	"syscall"
@@ -32,12 +30,13 @@ func init() {
 	})
 }
 
-func (b *Backend) registerScheme(scheme string) {
-	if b.schemes[scheme] {
+// registerScheme registers scheme on the web context ctx, unless
+// registered, the schemes registered on it, has it.
+func (b *Backend) registerScheme(ctx ptr, registered map[string]bool, scheme string) {
+	if registered[scheme] {
 		return
 	}
-	b.schemes[scheme] = true
-	ctx := webkitWebContextGetDefault()
+	registered[scheme] = true
 	webkitWebContextRegisterURIScheme(ctx, cs(scheme), cbScheme, 0, 0)
 	sec := webkitWebContextGetSecurityManager(ctx)
 	webkitSecurityManagerRegisterSecure(sec, cs(scheme))
@@ -75,7 +74,7 @@ func (b *Backend) serveScheme(req ptr) {
 	}
 	if webkitURISchemeRequestGetHTTPBody != nil {
 		if stream := webkitURISchemeRequestGetHTTPBody(req); stream != 0 {
-			r.Body = io.NopCloser(bytes.NewReader(readStream(stream)))
+			r.Body = platform.BytesBody(readStream(stream))
 			gObjectUnref(stream)
 		}
 	}

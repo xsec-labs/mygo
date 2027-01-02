@@ -45,6 +45,16 @@ type deltaFetchRequest struct {
 	Base     update.Archive
 	Pub      ed25519.PublicKey
 	Dst      string
+	Get      archiveGetter // nil for the base's URL alone
+}
+
+// download fetches the base of the request to dst and checks it.
+func (req deltaFetchRequest) download(dst string) error {
+	get := req.Get
+	if get == nil {
+		get = (&Config{Updates: &Updates{}}).archiveGetter()
+	}
+	return fetchSigned(get, req.Base.URL, req.Base.Size, req.Base.Signature, req.Pub, dst)
 }
 
 type deltaStoreRequest struct {
@@ -87,7 +97,7 @@ func deltaCacheEntryPath(cacheDir string, key deltaCacheKey) string {
 
 func fetchSignedCached(req deltaFetchRequest) error {
 	if req.CacheDir == "" {
-		return fetchSignedWithStallGuard(req.Base, req.Pub, req.Dst)
+		return req.download(req.Dst)
 	}
 	key := deltaCacheKey{
 		Target:    req.Target,
@@ -118,7 +128,7 @@ func downloadAndCacheArchive(cachePath string, req deltaFetchRequest) error {
 	_ = tmp.Close()
 	defer os.Remove(tmpPath)
 
-	if err := fetchSignedWithStallGuard(req.Base, req.Pub, tmpPath); err != nil {
+	if err := req.download(tmpPath); err != nil {
 		return err
 	}
 	if err := commitCachedArchive(cachePath, tmpPath, req); err != nil {

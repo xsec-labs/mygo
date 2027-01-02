@@ -70,6 +70,15 @@ type glyphKey struct {
 	subX     uint8  // the position within a pixel, of placement.n
 	shade    Shade
 	subpixel bool
+	// stroke is the width of a stroke of the glyph's outline in 1/16
+	// pixels (StrokeGlyph), 0 for the glyph itself; shadow is 1 + the
+	// standard deviation of the blur of its shadow in 1/16 pixels
+	// (ShadowGlyph), 0 for none.
+	stroke uint16
+	shadow uint16
+	// unhinted tells the outline was drawn as it is, not fitted to the
+	// pixel grid (Glyph's hint).
+	unhinted bool
 }
 
 // placement is how the system's text stack places glyphs of a font at a
@@ -120,9 +129,28 @@ func (s *System) BeginFrame() {
 	defer s.mu.Unlock()
 	s.MaskAtlas.ResetTransient()
 	clear(s.transient)
+	s.forgetLeftOut()
+	s.rooms = 0
+}
+
+// forgetLeftOut forgets what the atlases left out, for a new frame or as they
+// have room.
+func (s *System) forgetLeftOut() {
 	s.full, s.want = [2]bool{}, [2]int{}
 	s.wantSize = [2]image.Point{}
-	s.rooms = 0
+	clear(s.outGlyphs)
+	clear(s.outRuns)
+	clear(s.outMasks)
+}
+
+// TransientUses returns how many times Mask returned a mask drawn for the
+// frame being painted alone, since the system started: a scene drawing one
+// must not be drawn again after the next frame of any window begins
+// (BeginFrame), which draws over it.
+func (s *System) TransientUses() uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.transientUses
 }
 
 // Full reports whether an atlas filled up during the frame being painted
@@ -131,6 +159,15 @@ func (s *System) Full() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.full[0] || s.full[1]
+}
+
+// MaskFull reports whether the coverage atlas left out a glyph or mask,
+// as distinct from the color atlas. A painter can then release large
+// path masks in favor of tiles before making room for the final retry.
+func (s *System) MaskFull() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.full[0]
 }
 
 // MakeRoom makes room in the atlases that filled up: it keeps what the
@@ -147,8 +184,7 @@ func (s *System) MakeRoom() {
 			s.makeRoom(color, s.want[i], s.wantSize[i], s.rooms > 1)
 		}
 	}
-	s.full, s.want = [2]bool{}, [2]int{}
-	s.wantSize = [2]image.Point{}
+	s.forgetLeftOut()
 }
 
 func (s *System) makeRoom(color bool, want int, size image.Point, grow bool) {
@@ -231,8 +267,40 @@ func (s *System) makeRoom(color bool, want int, size image.Point, grow bool) {
 // system's text stack places glyphs: at one of the positions within a
 // pixel it draws them at. Left is relative to the pixel x is in. Glyphs on
 // opaque backgrounds may be subpixel ones, when the system's settings
-// (TextParams) ask for subpixel antialiasing.
-func (s *System) Glyph(f *Font, id uint32, scale, x float32, shade Shade, opaque bool) GlyphImage {
+// (TextParams) ask for subpixel antialiasing. With hint, the outline fits
+// the pixel grid where the system's text stack hints glyphs, as text laid
+// out at that scale shows; without, it is drawn as it is, so that glyphs
+// a transform scales grow with it rather than by whole pixels.
+func (s *System) Glyph(f *Font, id uint32, scale, x float32, shade Shade, opaque, hint bool) GlyphImage {
+	return s.glyph(f, id, scale, x, shade, opaque, hint, 0, 0, nil)
+}
+
+// StrokeGlyph returns the coverage mask of a stroke width device pixels
+// wide along the outline of the glyph Glyph returns for the same
+// arguments, centered on it and round at its corners, placed as that
+// glyph is: a mask glyph, for color glyphs too, which strokes the edge of
+// their pixels. Text stroked under its fill (CSS's paint-order: stroke
+// fill) shows the half outside the glyph.
+func (s *System) StrokeGlyph(f *Font, id uint32, scale, x float32, shade Shade, opaque, hint bool, width float32) GlyphImage {
+	w := min(max(width*16+0.5, 1), 128*16) // at most 128 pixels
+	return s.glyph(f, id, scale, x, shade, opaque, hint, uint16(w), 0, (*System).rasterizeStroke)
+}
+
+// ShadowGlyph returns the coverage mask of the glyph Glyph returns for the
+// same arguments blurred by a Gaussian of standard deviation sigma device
+// pixels, placed as that glyph is, wider by the blur: a mask glyph, for
+// color glyphs too, of their pixels' alpha, which a text's shadow (CSS's
+// text-shadow) paints in its color.
+func (s *System) ShadowGlyph(f *Font, id uint32, scale, x float32, shade Shade, opaque, hint bool, sigma float32) GlyphImage {
+	b := min(max(sigma*16+0.5, 0), 64*16) // at most 64 pixels
+	return s.glyph(f, id, scale, x, shade, opaque, hint, 0, 1+uint16(b), (*System).rasterizeShadow)
+}
+
+// glyph returns the glyph of Glyph, or with stroke the mask of a stroke
+// stroke/16 pixels wide along it, or with shadow the mask of it blurred
+// by (shadow-1)/16 pixels, which derive rasterizes (StrokeGlyph,
+// ShadowGlyph): apps that stroke and shadow no text do not link it.
+func (s *System) glyph(f *Font, id uint32, scale, x float32, shade Shade, opaque, hint bool, stroke, shadow uint16, derive func(s *System, f *Font, id uint32, scale, dx float32, shade Shade, hint bool, amount float32) GlyphImage) GlyphImage {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if f == nil {
@@ -240,21 +308,51 @@ func (s *System) Glyph(f *Font, id uint32, scale, x float32, shade Shade, opaque
 	}
 	shade = f.shadeFor(shade)
 	subpixel := opaque && s.subpixel
+	hint = !s.unhinted(hint)
 	q, n, carry := s.place(f, scale, subpixel, x)
-	key := glyphKey{font: f, id: id, scale: uint32(scale*256 + 0.5), subX: uint8(q), shade: shade, subpixel: subpixel}
+	key := glyphKey{font: f, id: id, scale: uint32(scale*256 + 0.5), subX: uint8(q), shade: shade, subpixel: subpixel, stroke: stroke, shadow: shadow, unhinted: !hint}
 	e, ok := s.glyphs[key]
 	if !ok {
+		if _, out := s.outGlyphs[key]; out {
+			return GlyphImage{}
+		}
 		failed := s.failed
-		g := s.rasterize(f, id, scale, float32(q)/float32(n), key.shade, key.subpixel)
+		var g GlyphImage
+		switch {
+		case stroke > 0:
+			g = derive(s, f, id, scale, float32(q)/float32(n), key.shade, hint, float32(stroke)/16)
+		case shadow > 0:
+			g = derive(s, f, id, scale, float32(q)/float32(n), key.shade, hint, float32(shadow-1)/16)
+		default:
+			g = s.rasterize(f, id, scale, float32(q)/float32(n), key.shade, key.subpixel, hint)
+		}
 		e = &atlasEntry{g, s.frame}
 		if s.failed == failed { // not left out of a full atlas
 			s.glyphs[key] = e
+		} else {
+			if s.outGlyphs == nil {
+				s.outGlyphs = map[glyphKey]struct{}{}
+			}
+			s.outGlyphs[key] = struct{}{}
 		}
 	}
 	e.used = s.frame
 	g := e.GlyphImage
 	g.Left += carry
 	return g
+}
+
+// Origin returns where Glyph puts the origin of a glyph of f whose pen is
+// x device pixels from the left: at the position within a pixel the
+// system's text stack draws it at.
+func (s *System) Origin(f *Font, scale, x float32, opaque bool) float32 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if f == nil {
+		return x
+	}
+	q, n, carry := s.place(f, scale, opaque && s.subpixel, x)
+	return float32(math.Floor(float64(x))) + carry + float32(q)/float32(n)
 }
 
 // place returns where the system's text stack draws a glyph of f whose pen
@@ -286,8 +384,34 @@ func (s *System) Baseline(y float32) float32 {
 	return s.engine().baseline(y)
 }
 
-func (s *System) rasterize(f *Font, id uint32, scale, dx float32, shade Shade, subpixel bool) GlyphImage {
-	b := s.engine().glyph(f, id, scale, dx, shade, subpixel)
+// unhinting is an engine that fits glyphs' outlines to the pixel grid,
+// which can draw them as they are too (Glyph's hint).
+type unhinting interface {
+	// unhintedGlyph is glyph without hinting.
+	unhintedGlyph(f *Font, id uint32, scale, dx float32, shade Shade, subpixel bool) bitmap
+}
+
+// unhinted reports whether a glyph Glyph rasterizes without hint differs
+// from the hinted one: where the engine hints glyphs.
+func (s *System) unhinted(hint bool) bool {
+	if hint {
+		return false
+	}
+	_, ok := s.engine().(unhinting)
+	return ok
+}
+
+// engineGlyph rasterizes a glyph with the engine, hinted if hint and the
+// engine hints.
+func (s *System) engineGlyph(f *Font, id uint32, scale, dx float32, shade Shade, subpixel, hint bool) bitmap {
+	if u, ok := s.engine().(unhinting); ok && !hint {
+		return u.unhintedGlyph(f, id, scale, dx, shade, subpixel)
+	}
+	return s.engine().glyph(f, id, scale, dx, shade, subpixel)
+}
+
+func (s *System) rasterize(f *Font, id uint32, scale, dx float32, shade Shade, subpixel, hint bool) GlyphImage {
+	b := s.engineGlyph(f, id, scale, dx, shade, subpixel, hint)
 	if b.w <= 0 || b.h <= 0 || b.w > 2048 || b.h > 2048 {
 		return GlyphImage{}
 	}
@@ -303,6 +427,44 @@ func (s *System) rasterize(f *Font, id uint32, scale, dx float32, shade Shade, s
 	}
 	return GlyphImage{OK: true, Colored: b.color, Subpixel: b.subpixel, Thin: f.thin && !b.color,
 		X: uint16(x), Y: uint16(y), W: uint16(b.w), H: uint16(b.h), Left: float32(b.left), Top: float32(b.top)}
+}
+
+// rasterizeStroke puts the mask of a stroke width pixels wide along the
+// outline of a glyph into the mask atlas (StrokeGlyph).
+func (s *System) rasterizeStroke(f *Font, id uint32, scale, dx float32, shade Shade, hint bool, width float32) GlyphImage {
+	b := s.engineGlyph(f, id, scale, dx, shade, false, hint)
+	if b.w <= 0 || b.h <= 0 || b.w > 2048 || b.h > 2048 {
+		return GlyphImage{}
+	}
+	b = strokeBitmap(b, width/2)
+	if b.w > 2048 || b.h > 2048 {
+		return GlyphImage{}
+	}
+	x, y, ok := s.alloc(false, b.w, b.h)
+	if !ok {
+		return GlyphImage{}
+	}
+	s.MaskAtlas.Put(x, y, b.w, b.h, b.pix, b.w)
+	return GlyphImage{OK: true, X: uint16(x), Y: uint16(y), W: uint16(b.w), H: uint16(b.h), Left: float32(b.left), Top: float32(b.top)}
+}
+
+// rasterizeShadow puts the mask of a glyph blurred by sigma pixels into
+// the mask atlas (ShadowGlyph).
+func (s *System) rasterizeShadow(f *Font, id uint32, scale, dx float32, shade Shade, hint bool, sigma float32) GlyphImage {
+	b := s.engineGlyph(f, id, scale, dx, shade, false, hint)
+	if b.w <= 0 || b.h <= 0 || b.w > 2048 || b.h > 2048 {
+		return GlyphImage{}
+	}
+	b = blurBitmap(b, sigma)
+	if b.w > 2048 || b.h > 2048 {
+		return GlyphImage{}
+	}
+	x, y, ok := s.alloc(false, b.w, b.h)
+	if !ok {
+		return GlyphImage{}
+	}
+	s.MaskAtlas.Put(x, y, b.w, b.h, b.pix, b.w)
+	return GlyphImage{OK: true, X: uint16(x), Y: uint16(y), W: uint16(b.w), H: uint16(b.h), Left: float32(b.left), Top: float32(b.top)}
 }
 
 // TextParams returns how renderers correct the coverage of glyphs, as
@@ -351,11 +513,26 @@ func (s *System) leftOut(color bool, w, h int) {
 // Mask returns a coverage mask cached under key in the mask atlas,
 // drawing it when it is not: draw returns its size and one byte per pixel.
 // Icons and other vector shapes use it.
+// If the dimensions cannot fit the current atlas, draw may return nil
+// pixels: the miss records that size for MakeRoom without rasterizing it.
 //
 // A mask a frame draws for the first time may be one frame of an
 // animation, never drawn again: it lasts for that frame only, in the
-// atlas's transient room, and is cached once a later frame draws it too.
+// atlas's transient room. Later frames try to cache it in lasting room,
+// requesting MakeRoom when that is full. A recovery paint can fall back
+// to transient room if lasting room is still full.
 func (s *System) Mask(key uint64, draw func() (w, h int, pix []byte)) GlyphImage {
+	return s.mask(key, draw, true)
+}
+
+// TryMask is Mask without asking for room: a mask that finds none is not
+// left out of the frame, which then neither reports Full nor has MakeRoom
+// make room for it, for a caller that draws it another way.
+func (s *System) TryMask(key uint64, draw func() (w, h int, pix []byte)) GlyphImage {
+	return s.mask(key, draw, false)
+}
+
+func (s *System) mask(key uint64, draw func() (w, h int, pix []byte), ask bool) GlyphImage {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if e, ok := s.masks[key]; ok {
@@ -363,23 +540,52 @@ func (s *System) Mask(key uint64, draw func() (w, h int, pix []byte)) GlyphImage
 		return e.GlyphImage
 	}
 	if g, ok := s.transient[key]; ok {
+		s.transientUses++
 		return g
+	}
+	if _, out := s.outMasks[key]; out {
+		return GlyphImage{}
 	}
 	last, seen := s.recent[key]
 	lasting := seen && last != s.frame
+	// Remember repeated requests through recovery paints, even when they
+	// fail or can only use transient room. A later attempt may find space
+	// in a lasting shelf that has since been compacted.
+	seenAt := s.frame
+	if lasting {
+		seenAt--
+	}
 	w, h, pix := draw()
 	if w <= 0 || h <= 0 {
 		return GlyphImage{}
 	}
 	var x, y int
 	var ok bool
-	if lasting {
-		x, y, ok = s.MaskAtlas.Alloc(w, h)
-	} else {
-		x, y, ok = s.MaskAtlas.AllocTransient(w, h)
+	if pix != nil {
+		if lasting {
+			x, y, ok = s.MaskAtlas.Alloc(w, h)
+			// Let the first miss reclaim stale lasting masks. Otherwise
+			// a repeated mask can stay transient and be drawn anew forever.
+			if !ok && s.rooms > 0 {
+				x, y, ok = s.MaskAtlas.AllocTransient(w, h)
+				if ok {
+					lasting = false
+				}
+			}
+		} else {
+			x, y, ok = s.MaskAtlas.AllocTransient(w, h)
+		}
 	}
 	if !ok {
+		s.recent[key] = seenAt
+		if !ask {
+			return GlyphImage{}
+		}
 		s.leftOut(false, w, h)
+		if s.outMasks == nil {
+			s.outMasks = map[uint64]struct{}{}
+		}
+		s.outMasks[key] = struct{}{}
 		return GlyphImage{}
 	}
 	s.MaskAtlas.Put(x, y, w, h, pix, w)
@@ -389,7 +595,60 @@ func (s *System) Mask(key uint64, draw func() (w, h int, pix []byte)) GlyphImage
 		s.masks[key] = &atlasEntry{g, s.frame}
 	} else {
 		s.transient[key] = g
-		s.recent[key] = s.frame
+		s.recent[key] = seenAt
+		s.transientUses++
 	}
 	return g
+}
+
+// Unkeep lets the masks cached under keys go as the atlas makes room for
+// the frame being painted (MakeRoom), unless it draws them again first:
+// masks it drew that the frame painted again draws otherwise, which the
+// room made would keep but no paint draws.
+func (s *System) Unkeep(keys []uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, k := range keys {
+		if e, ok := s.masks[k]; ok && e.used == s.frame {
+			e.used = s.frame - 1
+			// If a recovery paint needs it again, it is still a repeated
+			// request and may share the room left in lasting shelves.
+			s.recent[k] = s.frame - 1
+		}
+	}
+}
+
+// GlyphBitmap rasterizes a glyph of f for drawing on the CPU, as the text
+// of SVG documents is drawn, and keeps it nowhere: at scale pixels per
+// DIP, its origin dx pixels right of the left edge of a pixel (0 ≤ dx <
+// 1), unshaded, or with stroke > 0 the stroke of its outline stroke
+// pixels wide (StrokeGlyph). It returns w×h bytes of coverage, color
+// glyphs' alpha, placed left and top pixels from the glyph's origin.
+func (s *System) GlyphBitmap(f *Font, id uint32, scale, dx, stroke float32) (left, top, w, h int, pix []byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if f == nil {
+		return
+	}
+	b := s.engine().glyph(f, id, scale, dx, f.shadeFor(Flat), false)
+	if b.w <= 0 || b.h <= 0 || b.w > 2048 || b.h > 2048 {
+		return
+	}
+	if stroke > 0 {
+		b = strokeBitmap(b, min(stroke, 128)/2)
+		return b.left, b.top, b.w, b.h, b.pix
+	}
+	// A copy: engines may draw the next glyph into the same memory.
+	cov := make([]byte, b.w*b.h)
+	for i := range cov {
+		switch {
+		case b.color:
+			cov[i] = b.pix[4*i+3]
+		case b.subpixel:
+			cov[i] = max(b.pix[4*i], b.pix[4*i+1], b.pix[4*i+2])
+		default:
+			cov[i] = b.pix[i]
+		}
+	}
+	return b.left, b.top, b.w, b.h, cov
 }

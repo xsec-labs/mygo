@@ -1,24 +1,15 @@
 package platform
 
-// MenuIcon is the icon of a menu item: the coverage of its pixels, W×H of
-// them, a byte each, which the menu draws Size DIPs square in the color of
-// its text.
-type MenuIcon struct {
-	W, H int
-	Mask []byte
-	Size int
-}
-
-// MenuMarker is a Backend whose menus draw the icons of items and take
-// their letters, once asked to. A backend makes the code reachable there
+// MenuMarker is a Backend whose menus take the letters of items and keep
+// the room of an icon on the items without one, once asked to. A backend makes the code reachable there
 // only, so that apps giving no item either don't link it.
 type MenuMarker interface{ EnableMenuMarks() }
 
 // Marker is the backend, which sets it as it is made.
 var Marker MenuMarker
 
-// EnableMenuMarks has the menus shown from now on draw the items' icons and
-// take their letters.
+// EnableMenuMarks has the menus shown from now on take the items' letters
+// and align their labels.
 func EnableMenuMarks() {
 	if Marker != nil {
 		Marker.EnableMenuMarks()

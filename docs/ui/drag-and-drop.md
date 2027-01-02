@@ -51,6 +51,19 @@ press still counts as held), then the whole way since it pressed, so that a
 handle keeps under the pointer. Without `DragThreshold`, `Dragged` reports
 every move, as split bars and table column edges need.
 
+`DragMissed` reports, in the frame after, that the value was let go over
+no element taking it, and where, in the window's coordinates: outside the
+window when it was let go past its edge, as to tear a tab out into a
+window of its own. A drag given up with Escape is not missed.
+
+```go
+tab := ui.Row(c).Drag(t.id)
+w, h := c.Size()
+if at, ok := tab.DragMissed(); ok && (at.X < 0 || at.Y < 0 || at.X > w || at.Y > h) {
+	app.tearOut(t, at)
+}
+```
+
 ## Reordering
 
 Lists, tables and grid views reorder their rows by dragging with
@@ -65,6 +78,11 @@ app.list.Reorder = func(rows []int, to int) {
 ```
 
 See [List](list.md#reordering) and [Grid view](grid-view.md).
+
+A list's rows can also leave it, as files dragged into a folder: with
+`ListState.DragRows` they drag a value of the app's, for `ui.Drop` to take
+anywhere, and with `ListState.DragLabel` a label naming them follows the
+pointer in place of the copy. See [List](list.md#dragging-rows-out).
 
 Files dragged from other apps are [dropped files](input.md#dropped-files).
 

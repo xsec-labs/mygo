@@ -42,6 +42,97 @@ func TestCalendar(t *testing.T) {
 	}
 }
 
+func TestCalendarBrowse(t *testing.T) {
+	date := time.Date(2026, 10, 29, 9, 41, 0, 0, time.UTC)
+	changed := 0
+	tt := NewTester(func(c *Context) {
+		if Calendar(c, &date).Browse().Changed() {
+			changed++
+		}
+	}, 400, 400)
+	tt.Frame()
+	if err := tt.Click("Next month"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if changed != 0 || date.Day() != 29 || date.Month() != time.October {
+		t.Fatalf("paging to the next month chose %s (%d changes)", date.Format("2006-01-02"), changed)
+	}
+	if !tt.HasText("November 2026") {
+		t.Fatalf("Next month shows %q", tt.Texts())
+	}
+	// A click chooses.
+	if err := tt.Click("November 12, 2026"); err != nil {
+		t.Fatal(err)
+	}
+	if want := time.Date(2026, 11, 12, 9, 41, 0, 0, time.UTC); !date.Equal(want) || changed != 1 {
+		t.Fatalf("a click on the 12th: %v (%d changes)", date, changed)
+	}
+	// The keys move without choosing, Enter chooses.
+	for _, key := range []Key{KeyPageDown, KeyRight, KeyEnd, KeyHome, KeyDown} {
+		tt.Key(0, key)
+	}
+	if changed != 1 || !sameDay(date, time.Date(2026, 11, 12, 0, 0, 0, 0, time.UTC)) {
+		t.Fatalf("Page Down and the arrows chose %v (%d changes)", date, changed)
+	}
+	if !tt.HasText("December 2026") {
+		t.Fatalf("Page Down shows %q", tt.Texts())
+	}
+	// Assistive technology reads the day under the keys, the day chosen
+	// marked so.
+	tt.send(platform.SurfaceEvent{Kind: platform.AccessibilityOn})
+	if n := accessNode(t, tt.h.access, platform.RoleButton, "December 8, 2026"); tt.h.access.Focus != n.ID || n.States&platform.AccessChecked != 0 {
+		t.Errorf("the focus on %d, the day %+v", tt.h.access.Focus, n)
+	}
+	tt.Key(0, KeyPageUp)
+	if n := accessNode(t, tt.h.access, platform.RoleButton, "November 12, 2026"); n.States&platform.AccessChecked == 0 {
+		t.Errorf("the day chosen %+v", n)
+	}
+	tt.Key(0, KeyEnter)
+	if want := time.Date(2026, 11, 8, 9, 41, 0, 0, time.UTC); !date.Equal(want) || changed != 2 {
+		t.Fatalf("Enter on the 8th: %v (%d changes)", date, changed)
+	}
+	// The calendar goes to a date the app sets.
+	tt.Key(0, KeyPageDown)
+	date = time.Date(2027, 3, 3, 9, 41, 0, 0, time.UTC)
+	tt.Frame()
+	if !tt.HasText("March 2027") || changed != 2 {
+		t.Fatalf("a date the app set shows %q (%d changes)", tt.Texts(), changed)
+	}
+	tt.Key(0, KeyRight)
+	tt.Key(0, KeySpace)
+	if want := time.Date(2027, 3, 4, 9, 41, 0, 0, time.UTC); !date.Equal(want) || changed != 3 {
+		t.Fatalf("Right and Space from the 3rd: %v (%d changes)", date, changed)
+	}
+}
+
+// A calendar in a popover that closes as the user picks a day.
+func TestCalendarBrowsePopover(t *testing.T) {
+	due := time.Date(2026, 10, 29, 0, 0, 0, 0, time.UTC)
+	open := false
+	tt := NewTester(func(c *Context) {
+		chip := Button(c, due.Format("Jan 2"))
+		if chip.Clicked() {
+			open = !open
+		}
+		Popover(c, chip, &open, func() {
+			if Calendar(c, &due).Browse().Changed() {
+				open = false
+			}
+		})
+	}, 400, 420)
+	tt.Click("Oct 29")
+	tt.Click("Next month")
+	tt.Click("Next month")
+	if !open || !tt.HasText("December 2026") || due.Month() != time.October {
+		t.Fatalf("paging: open %v, due %v, texts %q", open, due, tt.Texts())
+	}
+	tt.Click("December 24, 2026")
+	if open || !sameDay(due, time.Date(2026, 12, 24, 0, 0, 0, 0, time.UTC)) {
+		t.Fatalf("a click on the 24th: open %v, due %v", open, due)
+	}
+}
+
 func TestTimeInput(t *testing.T) {
 	alarm := time.Date(2026, 10, 4, 7, 30, 0, 0, time.UTC)
 	changes := 0
@@ -98,6 +189,28 @@ func TestTimeInput(t *testing.T) {
 	}
 }
 
+// Up and Down step over the hour the clocks skip the day they go
+// forward, which time.Date would turn back into the hour before.
+func TestTimeInputStepsOverAGap(t *testing.T) {
+	ny, err := time.LoadLocation("America/New_York")
+	if err != nil {
+		t.Skip(err)
+	}
+	// The clocks go from 2:00 to 3:00 that night.
+	alarm := time.Date(2026, 3, 8, 1, 30, 0, 0, ny)
+	tt := coreNewTester(func(c *context) { coreTimeInput(c, &alarm).Label("Alarm") }, 300, 100)
+	tt.SetRegion(i18n.Region{Locale: "en-GB", FirstWeekday: time.Monday, HourCycle: 24})
+	tt.Click("01")
+	tt.Key(0, KeyUp)
+	if alarm.Hour() != 3 || alarm.Minute() != 30 {
+		t.Fatalf("Up from 1:30: %v", alarm)
+	}
+	tt.Key(0, KeyDown)
+	if alarm.Hour() != 1 || alarm.Minute() != 30 {
+		t.Errorf("Down from 3:30: %v", alarm)
+	}
+}
+
 // TestTimeInput12 checks a time field in 12 hours: the half of the day a
 // segment of its own, after the hours in English and before them in
 // Chinese, as the locale's pattern writes it.
@@ -136,6 +249,82 @@ func TestTimeInput12(t *testing.T) {
 	tt.SetLocale("zh-Hans")
 	if got := tt.Texts(); !slices.Equal(got, []string{"Alarm", "上午/下午", "上午", "小时", "11", ":", "分钟", "30"}) {
 		t.Errorf("in Chinese, shows %q", got)
+	}
+}
+
+// TestTimeInputTouch checks a time field on a touch screen, which has no
+// keys to type or step with (#2692): a finger's tap on the hours or the
+// minutes shows the on-screen keyboard's digits, whose text sets them as
+// keys do, and a tap on the half of the day switches it.
+func TestTimeInputTouch(t *testing.T) {
+	alarm := time.Date(2026, 10, 4, 7, 30, 0, 0, time.UTC)
+	tt := coreNewTester(func(c *context) { coreTimeInput(c, &alarm).Label("Alarm") }, 300, 100)
+	tt.SetRegion(i18n.Region{Locale: "en-US", FirstWeekday: time.Sunday, HourCycle: 12})
+	tap := func(s string) {
+		t.Helper()
+		r, ok := tt.Find(s)
+		if !ok {
+			t.Fatalf("no %q in %q", s, tt.Texts())
+		}
+		x, y := r.X+r.W/2, r.Y+r.H/2
+		tt.FingerDown(x, y)
+		tt.FingerUp(x, y)
+	}
+	tap("7")
+	if !tt.Focused("7") {
+		t.Fatal("the hours took no focus")
+	}
+	if active, noIME := tt.TextInputActive(); !active || !noIME {
+		t.Fatalf("text input active %v, input methods off %v: want the keyboard's digits", active, noIME)
+	}
+	if ime := tt.h.ime; ime.ShowKeyboard == 0 || ime.Traits.Keyboard != platform.KeyboardNumber {
+		t.Fatalf("keyboard shown %d times, layout %v", ime.ShowKeyboard, ime.Traits.Keyboard)
+	}
+	tt.Type("1")
+	tt.Type("1")
+	if alarm.Hour() != 11 || !tt.Focused("30") {
+		t.Fatalf("1 and 1 typed: %v, minutes focused %v", alarm, tt.Focused("30"))
+	}
+	if active, _ := tt.TextInputActive(); !active {
+		t.Fatal("the keyboard went away for the minutes")
+	}
+	// A hardware keyboard's key types its digit once, by its text.
+	tt.TypeKey(0, Key4, "4")
+	tt.TypeKey(0, Key5, "5")
+	if alarm.Minute() != 45 {
+		t.Fatalf("4 and 5 in the minutes: %v", alarm)
+	}
+	// Digits of other scripts, as Arabic's keyboard types.
+	tt.Advance(time.Second)
+	tt.Type("٠٥")
+	if alarm.Minute() != 5 {
+		t.Fatalf("٠٥ in the minutes: %v", alarm)
+	}
+	tap("AM")
+	if alarm.Hour() != 23 || !tt.HasText("PM") {
+		t.Fatalf("a tap on AM: %v", alarm)
+	}
+	if active, _ := tt.TextInputActive(); active {
+		t.Error("the half of the day takes text")
+	}
+	tap("PM")
+	if alarm.Hour() != 11 {
+		t.Fatalf("a tap on PM: %v", alarm)
+	}
+
+	// A mouse's click focuses alone, and keys type, as on the desktop.
+	tt.Click("PM")
+	tt.Click("AM")
+	if alarm.Hour() != 11 {
+		t.Fatalf("clicks on AM: %v", alarm)
+	}
+	tt.Click("11")
+	if active, _ := tt.TextInputActive(); active {
+		t.Error("the hours take text after a click")
+	}
+	tt.Key(0, Key3)
+	if alarm.Hour() != 3 {
+		t.Errorf("3 after a click: %v", alarm)
 	}
 }
 
@@ -204,6 +393,15 @@ func TestColorPicker(t *testing.T) {
 	tt.ClickAt(float32(sq.X+sq.W-1), float32(sq.Y+1))
 	if h := toHSVA(color); h.s < 0.98 || h.v < 0.98 || h.h < 115 || h.h > 125 {
 		t.Fatalf("the top-right corner: %v (%+v)", hexOf(color), h)
+	}
+	// Let go at the bottom-left corner before a frame: black, though the
+	// pointer went back.
+	tt.Press(float32(sq.X+sq.W-1), float32(sq.Y+1))
+	tt.rt.event(platform.SurfaceEvent{Kind: platform.PointerUp, X: sq.X + 1, Y: sq.Y + sq.H - 1})
+	tt.rt.event(platform.SurfaceEvent{Kind: platform.PointerMove, X: sq.X + sq.W - 1, Y: sq.Y + 1})
+	tt.settle()
+	if h := toHSVA(color); h.v > 0.02 {
+		t.Errorf("let go at the bottom-left corner before a frame: %v (%+v)", hexOf(color), h)
 	}
 	// A gray keeps the hue it came from.
 	tt.ClickAt(float32(sq.X+1), float32(sq.Y+sq.H/2))

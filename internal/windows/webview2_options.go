@@ -13,22 +13,23 @@ import (
 // that the WebView2 environment reads its options from as it is created:
 // the language of the browser, which is the language of its own texts (the
 // context menus, the dialogs of pages) and the first of the pages'
-// navigator.languages and Accept-Language, and the browser arguments
-// (browserArguments). Its other options are those of an environment created
-// without options: no version the runtime must be, no single sign-on. It
-// implements no later version of the interface, which the environment asks
-// for and does without.
+// navigator.languages and Accept-Language, further arguments of the
+// browser (browserArguments) and, when MyGo loads the runtime itself,
+// the arguments of WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS. Its other
+// options are those of an environment created without options: no version
+// the runtime must be, no single sign-on. It implements no later version
+// of the interface, which the environment asks for and does without.
 //
 // The objects share one vtable, whose callbacks are created once; they
 // stay reachable through envOptionsLive until COM releases them.
 type envOptions struct {
-	vtbl      *[11]uintptr
-	refs      int32
-	language  []uint16 // NUL-terminated, or nil
-	arguments []uint16 // NUL-terminated
+	vtbl     *[11]uintptr
+	refs     int32
+	language []uint16 // NUL-terminated, or nil
+	args     []uint16 // NUL-terminated, or nil
 }
 
-// browserArguments are the command line switches of the browser process of
+// webRTCArguments are the command line switches of the browser process of
 // the environment, which every web view of the app shares, trusted or not.
 //
 // A WebRTC peer connection with a STUN or TURN server sends UDP packets to
@@ -50,7 +51,13 @@ type envOptions struct {
 // script of an untrusted page on WebView2, so for it this policy is the only
 // guard against peer connections, as the Permissions-Policy header is the one
 // for screen capture and geolocation there.
-const browserArguments = "--webrtc-ip-handling-policy=disable_non_proxied_udp --force-webrtc-ip-handling-policy=disable_non_proxied_udp"
+const webRTCArguments = "--webrtc-ip-handling-policy=disable_non_proxied_udp --force-webrtc-ip-handling-policy=disable_non_proxied_udp"
+
+// environmentArguments are the arguments every environment is created with:
+// webRTCArguments, and then args, those the app asks for.
+func environmentArguments(args string) string {
+	return strings.TrimSpace(webRTCArguments + " " + args)
+}
 
 var (
 	iidICoreWebView2EnvironmentOptions = guid("2fde08a8-1e9a-4766-8c05-95a9ceb9d1c5")
@@ -63,9 +70,9 @@ var (
 
 const ePointer = 0x80004003 // E_POINTER
 
-// newEnvOptions returns an options object of language, holding one
-// reference, which the caller releases.
-func newEnvOptions(language string) uintptr {
+// newEnvOptions returns an options object of language and args, either
+// of which may be "", holding one reference, which the caller releases.
+func newEnvOptions(language, args string) uintptr {
 	envOptionsOnce.Do(func() {
 		str := func(get func(o *envOptions) []uint16) uintptr {
 			return syscall.NewCallback(func(this, out uintptr) uintptr {
@@ -97,7 +104,7 @@ func newEnvOptions(language string) uintptr {
 				if o == nil {
 					return nil
 				}
-				return o.arguments
+				return o.args
 			}),
 			ignore, // put_AdditionalBrowserArguments
 			str(func(o *envOptions) []uint16 { // get_Language
@@ -123,9 +130,12 @@ func newEnvOptions(language string) uintptr {
 			ignore, // put_AllowSingleSignOnUsingOSPrimaryAccount
 		}
 	})
-	o := &envOptions{vtbl: &envOptionsVtbl, refs: 1, arguments: utf16z(browserArguments)}
+	o := &envOptions{vtbl: &envOptionsVtbl, refs: 1}
 	if language != "" {
 		o.language = utf16z(chromiumLanguage(language))
+	}
+	if args != "" {
+		o.args = utf16z(args)
 	}
 	p := uintptr(unsafe.Pointer(o))
 	envOptionsMu.Lock()

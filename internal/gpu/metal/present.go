@@ -116,6 +116,13 @@ func (p *presenter) ready(wake func()) bool {
 	return false
 }
 
+// busy reports whether a drawable is being fetched.
+func (p *presenter) busy() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.fetching
+}
+
 // wait waits for a fetch in flight.
 func (p *presenter) wait() {
 	p.mu.Lock()
@@ -209,11 +216,7 @@ func (r *Renderer) stash(s *scene.Scene, damage []image.Rectangle, known bool) e
 		return err
 	}
 	damage = r.pipelineDamage(damage, known)
-	var frame image.Rectangle
-	for _, d := range damage {
-		frame = frame.Union(d)
-	}
-	r.ages.Add(frame, !known)
+	r.ages.Add(damage, !known)
 	r.pending = pendingFrame{cb: send(cb, "retain"), whole: len(s.Effects) > 0}
 	r.pending.size.Width, r.pending.size.Height, r.pending.size.Clear = s.Width, s.Height, s.Clear
 	r.diff.Remember(s)
@@ -260,6 +263,7 @@ func (r *Renderer) finishPending(prefetch bool) error {
 	release(&p.cb)
 	r.lastRender = time.Now()
 	r.armTrim()
+	r.sweepIfDue()
 	return nil
 }
 

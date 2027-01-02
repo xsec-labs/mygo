@@ -1,4 +1,4 @@
-//go:build linux && (amd64 || arm64)
+//go:build linux && !android && (amd64 || arm64)
 
 // Package linux implements the Linux backend (GTK 3 + WebKitGTK) in pure Go:
 // the libraries are loaded at run time with purego, no cgo.
@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"unsafe"
 
 	"github.com/ebitengine/purego"
@@ -116,6 +117,8 @@ var (
 	gFilenameFromURI               func(uri string, hostname, gerr ptr) ptr
 	gErrorNewLiteral               func(domain uint32, code int32, msg *byte) ptr
 	gQuarkFromString               func(s *byte) uint32
+	gSetPrgname                    func(name *byte)
+	gGetPrgname                    func() ptr
 	gIdleAddFull                   func(priority int32, fn ptr, data ptr, notify ptr) uint32
 	gTimeoutAdd                    func(ms uint32, fn ptr, data ptr) uint32
 	gMainContextIteration          func(ctx ptr, mayBlock bool) bool
@@ -139,6 +142,7 @@ var (
 	gAppInfoLaunchDefaultForURI    func(uri *byte, ctx ptr, err *ptr) bool
 	gAppInfoGetDefaultForURIScheme func(scheme *byte) ptr
 	gAppInfoGetID                  func(info ptr) ptr
+	gAppInfoGetDefaultForType      func(contentType *byte, mustSupportURIs bool) ptr
 	gFileNewForPath                func(path *byte) ptr
 	gFileGetURI                    func(file ptr) ptr
 	gFileTrash                     func(file ptr, cancellable ptr, err *ptr) bool
@@ -151,6 +155,7 @@ var (
 	gVariantNewTuple               func(children unsafe.Pointer, n uintptr) ptr
 	gVariantNewArray               func(typ ptr, children unsafe.Pointer, n uintptr) ptr
 	gVariantTypeNew                func(s *byte) ptr
+	gVariantTypeFree               func(typ ptr)
 	gVariantGetChildValue          func(v ptr, i uintptr) ptr
 	gVariantGetUint32              func(v ptr) uint32
 	gVariantGetUint64              func(v ptr) uint64
@@ -194,6 +199,7 @@ var (
 	gdkMonitorGetModel              func(m ptr) ptr
 	gdkDisplayGetDefaultSeat        func(d ptr) ptr
 	gdkSeatGetPointer               func(s ptr) ptr
+	gdkSeatGetSlaves                func(s ptr, caps int32) ptr
 	gdkDeviceGetPosition            func(dev ptr, screen *ptr, x, y *int32)
 	gdkWindowGetDevicePosition      func(w, dev ptr, x, y *int32, mask *uint32) ptr
 	gdkWindowGetDisplay             func(w ptr) ptr
@@ -251,9 +257,11 @@ var (
 	gtkWindowSetResizable               func(w ptr, v bool)
 	gtkWindowGetResizable               func(w ptr) bool
 	gtkWindowSetDecorated               func(w ptr, v bool)
+	gtkWindowSetTitlebar                func(w, titlebar ptr)
 	gtkWindowSetDeletable               func(w ptr, v bool)
 	gtkWindowGetDeletable               func(w ptr) bool
 	gtkWindowSetKeepAbove               func(w ptr, v bool)
+	gtkWindowSetAcceptFocus             func(w ptr, v bool)
 	gtkWindowSetSkipTaskbarHint         func(w ptr, v bool)
 	gtkWindowSetTransientFor            func(w, parent ptr)
 	gtkWindowSetModal                   func(w ptr, v bool)
@@ -339,6 +347,7 @@ var (
 	gtkFileFilterNew                    func() ptr
 	gtkFileFilterSetName                func(f ptr, name *byte)
 	gtkFileFilterAddPattern             func(f ptr, pattern *byte)
+	gtkFileFilterAddMimeType            func(f ptr, mimeType *byte)
 	gtkMessageDialogNew                 func(parent ptr, flags, typ, buttons int32, format *byte, arg *byte) ptr
 	gtkMessageDialogFormatSecondaryText func(d ptr, format *byte, arg *byte)
 	gtkMessageDialogGetMessageArea      func(d ptr) ptr
@@ -368,6 +377,7 @@ var (
 	gtkHeaderBarSetShowCloseButton      func(b ptr, v bool)
 	gtkHeaderBarSetHasSubtitle          func(b ptr, v bool)
 	gtkHeaderBarSetDecorationLayout     func(b ptr, layout *byte)
+	gtkHeaderBarSetCustomTitle          func(b ptr, w ptr)
 	gtkWidgetSetHalign                  func(w ptr, align int32)
 	gtkWidgetSetValign                  func(w ptr, align int32)
 	gtkWidgetSetSizeRequest             func(w ptr, width, height int32)
@@ -437,6 +447,11 @@ var (
 	webkitWebViewSetZoomLevel                         func(wv ptr, z float64)
 	webkitWebViewGetZoomLevel                         func(wv ptr) float64
 	webkitWebViewSetBackgroundColor                   func(wv ptr, rgba *gdkRGBA)
+	webkitWebViewIsPlayingAudio                       func(wv ptr) bool
+	webkitWebViewSetIsMuted                           func(wv ptr, muted bool) // 2.30+
+	webkitWebViewGetIsMuted                           func(wv ptr) bool        // 2.30+
+	webkitWebViewGetCaptureState                      [3]func(wv ptr) int32
+	webkitWebViewSetCaptureState                      [3]func(wv ptr, state int32)
 	webkitWebViewEvaluateJavascript                   func(wv ptr, script *byte, length int, world, sourceURI *byte, cancellable, cb, data ptr)
 	webkitWebViewRunJavascript                        func(wv ptr, script *byte, cancellable, cb, data ptr)
 	webkitWebViewCallAsyncJavascriptFunction          func(wv ptr, body *byte, length int, args ptr, world, sourceURI *byte, cancellable, cb, data ptr)
@@ -454,6 +469,8 @@ var (
 	webkitPrintOperationSetPageSetup                  func(op, setup ptr)
 	webkitPrintOperationPrint                         func(op ptr)
 	webkitSettingsGetPrintBackgrounds                 func(s ptr) bool
+	gObjectGetData                                    func(obj ptr, key *byte) ptr
+	gtkEventControllerSetPropagationPhase             func(c ptr, phase int32)
 	webkitSettingsSetPrintBackgrounds                 func(s ptr, v bool)
 	webkitUserMediaPermissionRequestGetType           func() uintptr
 	webkitGeolocationPermissionRequestGetType         func() uintptr
@@ -485,12 +502,15 @@ var (
 	gtkRecentManagerHasItem                           func(manager ptr, uri *byte) bool
 	webkitJavascriptResultGetJSValue                  func(r ptr) ptr
 	webkitNavigationPolicyDecisionGetNavigationAction func(d ptr) ptr
-	webkitNavigationPolicyDecisionGetFrameName        func(d ptr) ptr
+	webkitNavigationActionGetTargetFrameInfo          func(a ptr) ptr  // 2.56+
+	webkitFrameInfoIsMainFrame                        func(f ptr) bool // 2.56+
 	webkitNavigationActionGetRequest                  func(a ptr) ptr
 	webkitNavigationActionGetNavigationType           func(a ptr) int32
 	webkitNavigationActionIsUserGesture               func(a ptr) bool
 	webkitURIRequestGetURI                            func(r ptr) ptr
 	webkitPolicyDecisionUse                           func(d ptr)
+	webkitPolicyDecisionUseWithPolicies               func(d ptr, p ptr)
+	webkitWebsitePoliciesNewWithPolicies              func(name *byte, value int32, end ptr) ptr
 	webkitPolicyDecisionIgnore                        func(d ptr)
 	webkitURISchemeRequestGetURI                      func(r ptr) ptr
 	webkitURISchemeRequestGetHTTPMethod               func(r ptr) ptr
@@ -515,13 +535,13 @@ var (
 	cairoSurfaceWriteToPNGStream func(surface ptr, write ptr, closure ptr) int32
 	cairoSurfaceDestroy          func(s ptr)
 
-	appIndicatorNew              func(id, icon *byte, category int32) ptr
-	appIndicatorSetStatus        func(ind ptr, status int32)
-	appIndicatorSetMenu          func(ind, menu ptr)
-	appIndicatorSetIconFull      func(ind ptr, icon, desc *byte)
-	appIndicatorSetIconThemePath func(ind ptr, path *byte)
-	appIndicatorSetTitle         func(ind ptr, title *byte)
-	appIndicatorSetLabel         func(ind ptr, label, guide *byte)
+	appIndicatorNew            func(id, icon *byte, category int32) ptr
+	appIndicatorSetStatus      func(ind ptr, status int32)
+	appIndicatorSetMenu        func(ind, menu ptr)
+	appIndicatorSetIconFull    func(ind ptr, icon, desc *byte)
+	appIndicatorSetTitle       func(ind ptr, title *byte)
+	appIndicatorSetLabel       func(ind ptr, label, guide *byte)
+	appIndicatorSetTooltipFull func(ind ptr, icon, title, body *byte)
 )
 
 var webkitVersion string
@@ -558,6 +578,8 @@ func load() error {
 	mustBind(g, &gFilenameFromURI, "g_filename_from_uri")
 	mustBind(g, &gErrorNewLiteral, "g_error_new_literal")
 	mustBind(g, &gQuarkFromString, "g_quark_from_string")
+	mustBind(g, &gSetPrgname, "g_set_prgname")
+	mustBind(g, &gGetPrgname, "g_get_prgname")
 	mustBind(g, &gIdleAddFull, "g_idle_add_full")
 	mustBind(g, &gTimeoutAdd, "g_timeout_add")
 	mustBind(g, &gMainContextIteration, "g_main_context_iteration")
@@ -575,6 +597,7 @@ func load() error {
 	mustBind(g, &gVariantNewTuple, "g_variant_new_tuple")
 	mustBind(g, &gVariantNewArray, "g_variant_new_array")
 	mustBind(g, &gVariantTypeNew, "g_variant_type_new")
+	mustBind(g, &gVariantTypeFree, "g_variant_type_free")
 	mustBind(g, &gVariantGetChildValue, "g_variant_get_child_value")
 	mustBind(g, &gVariantGetUint32, "g_variant_get_uint32")
 	mustBind(g, &gVariantGetUint64, "g_variant_get_uint64")
@@ -609,6 +632,7 @@ func load() error {
 	mustBind(i, &gAppInfoLaunchDefaultForURI, "g_app_info_launch_default_for_uri")
 	mustBind(i, &gAppInfoGetDefaultForURIScheme, "g_app_info_get_default_for_uri_scheme")
 	mustBind(i, &gAppInfoGetID, "g_app_info_get_id")
+	mustBind(i, &gAppInfoGetDefaultForType, "g_app_info_get_default_for_type")
 	mustBind(i, &gFileNewForPath, "g_file_new_for_path")
 	mustBind(i, &gFileGetURI, "g_file_get_uri")
 	mustBind(i, &gFileTrash, "g_file_trash")
@@ -635,6 +659,8 @@ func load() error {
 	mustBind(d, &gdkMonitorGetModel, "gdk_monitor_get_model")
 	mustBind(d, &gdkDisplayGetDefaultSeat, "gdk_display_get_default_seat")
 	mustBind(d, &gdkSeatGetPointer, "gdk_seat_get_pointer")
+	mustBind(d, &gdkSeatGetSlaves, "gdk_seat_get_slaves")
+	mustBind(d, &gdkDeviceGetSource, "gdk_device_get_source") // the preferences read it before a surface binds it
 	mustBind(d, &gdkDeviceGetPosition, "gdk_device_get_position")
 	mustBind(d, &gdkWindowGetDevicePosition, "gdk_window_get_device_position")
 	mustBind(d, &gdkWindowGetDisplay, "gdk_window_get_display")
@@ -680,9 +706,11 @@ func load() error {
 	mustBind(t, &gtkWindowSetResizable, "gtk_window_set_resizable")
 	mustBind(t, &gtkWindowGetResizable, "gtk_window_get_resizable")
 	mustBind(t, &gtkWindowSetDecorated, "gtk_window_set_decorated")
+	mustBind(t, &gtkWindowSetTitlebar, "gtk_window_set_titlebar")
 	mustBind(t, &gtkWindowSetDeletable, "gtk_window_set_deletable")
 	mustBind(t, &gtkWindowGetDeletable, "gtk_window_get_deletable")
 	mustBind(t, &gtkWindowSetKeepAbove, "gtk_window_set_keep_above")
+	mustBind(t, &gtkWindowSetAcceptFocus, "gtk_window_set_accept_focus")
 	mustBind(t, &gtkWindowSetSkipTaskbarHint, "gtk_window_set_skip_taskbar_hint")
 	mustBind(t, &gtkWindowSetTransientFor, "gtk_window_set_transient_for")
 	mustBind(t, &gtkWindowSetModal, "gtk_window_set_modal")
@@ -768,6 +796,7 @@ func load() error {
 	mustBind(t, &gtkFileFilterNew, "gtk_file_filter_new")
 	mustBind(t, &gtkFileFilterSetName, "gtk_file_filter_set_name")
 	mustBind(t, &gtkFileFilterAddPattern, "gtk_file_filter_add_pattern")
+	mustBind(t, &gtkFileFilterAddMimeType, "gtk_file_filter_add_mime_type")
 	mustBind(t, &gtkMessageDialogNew, "gtk_message_dialog_new")
 	mustBind(t, &gtkMessageDialogFormatSecondaryText, "gtk_message_dialog_format_secondary_text")
 	mustBind(t, &gtkMessageDialogGetMessageArea, "gtk_message_dialog_get_message_area")
@@ -797,6 +826,7 @@ func load() error {
 	mustBind(t, &gtkHeaderBarSetShowCloseButton, "gtk_header_bar_set_show_close_button")
 	mustBind(t, &gtkHeaderBarSetHasSubtitle, "gtk_header_bar_set_has_subtitle")
 	mustBind(t, &gtkHeaderBarSetDecorationLayout, "gtk_header_bar_set_decoration_layout")
+	mustBind(t, &gtkHeaderBarSetCustomTitle, "gtk_header_bar_set_custom_title")
 	mustBind(t, &gtkWidgetSetHalign, "gtk_widget_set_halign")
 	mustBind(t, &gtkWidgetSetValign, "gtk_widget_set_valign")
 	mustBind(t, &gtkWidgetSetSizeRequest, "gtk_widget_set_size_request")
@@ -840,9 +870,9 @@ func load() error {
 		bind(libIndicator, &appIndicatorSetStatus, "app_indicator_set_status")
 		bind(libIndicator, &appIndicatorSetMenu, "app_indicator_set_menu")
 		bind(libIndicator, &appIndicatorSetIconFull, "app_indicator_set_icon_full")
-		bind(libIndicator, &appIndicatorSetIconThemePath, "app_indicator_set_icon_theme_path")
 		bind(libIndicator, &appIndicatorSetTitle, "app_indicator_set_title")
 		bind(libIndicator, &appIndicatorSetLabel, "app_indicator_set_label")
+		bind(libIndicator, &appIndicatorSetTooltipFull, "app_indicator_set_tooltip_full")
 	}
 	return nil
 }
@@ -850,6 +880,9 @@ func load() error {
 var (
 	webKitOnce sync.Once
 	errWebKit  error
+	// webKitLoaded reports, from any thread, that webKit loaded the
+	// libraries and bound their functions.
+	webKitLoaded atomic.Bool
 )
 
 // webKit loads WebKitGTK, JavaScriptCore and libsoup, the first time a
@@ -857,9 +890,20 @@ var (
 // did not load. Windows that show Content need GTK alone: an app whose
 // windows all do never loads them, which saves it some 75 libraries, 7 MB
 // and 20 ms of startup.
+//
+// Loading only opens the libraries and binds functions, which any thread
+// may do (WebViewAvailable). WebKitGTK takes the first thread that calls
+// into it for its UI thread, and aborts when another calls later: the
+// first call, persistCookies, waits for the main thread, whose users of
+// WebKit all call webKit first. fixScreenResolution comes before it, so
+// that the first web context reads a sane resolution.
 func webKit() error {
-	webKitOnce.Do(func() { errWebKit = loadWebKit() })
-	if errWebKit == nil && theBackend != nil {
+	webKitOnce.Do(func() {
+		errWebKit = loadWebKit()
+		webKitLoaded.Store(errWebKit == nil)
+	})
+	if errWebKit == nil && theBackend != nil && theBackend.IsMainThread() {
+		resolutionOnce.Do(fixScreenResolution)
 		cookiesOnce.Do(persistCookies)
 	}
 	return errWebKit
@@ -886,6 +930,7 @@ func loadWebKit() error {
 		return err
 	}
 	bindCookies()
+	bindAuth()
 
 	w := libWebKit
 	mustBind(w, &webkitWebContextGetDefault, "webkit_web_context_get_default")
@@ -938,6 +983,20 @@ func loadWebKit() error {
 	mustBind(w, &webkitWebViewSetZoomLevel, "webkit_web_view_set_zoom_level")
 	mustBind(w, &webkitWebViewGetZoomLevel, "webkit_web_view_get_zoom_level")
 	mustBind(w, &webkitWebViewSetBackgroundColor, "webkit_web_view_set_background_color")
+	bind(w, &webkitWebViewIsPlayingAudio, "webkit_web_view_is_playing_audio")
+	// To turn WebKit's zoom gesture off (stopPinchZoom).
+	bind(libGObject, &gObjectGetData, "g_object_get_data")
+	bind(libGTK, &gtkEventControllerSetPropagationPhase, "gtk_event_controller_set_propagation_phase")
+	if bind(w, &webkitWebViewSetIsMuted, "webkit_web_view_set_is_muted") {
+		mustBind(w, &webkitWebViewGetIsMuted, "webkit_web_view_get_is_muted")
+	}
+	// The capture states of the camera, the microphone and the display
+	// (2.34+), in the order of platform.CaptureKind.
+	for kind, device := range [...]string{"camera", "microphone", "display"} {
+		if bind(w, &webkitWebViewGetCaptureState[kind], "webkit_web_view_get_"+device+"_capture_state") {
+			mustBind(w, &webkitWebViewSetCaptureState[kind], "webkit_web_view_set_"+device+"_capture_state")
+		}
+	}
 	bind(w, &webkitWebViewEvaluateJavascript, "webkit_web_view_evaluate_javascript")
 	bind(w, &webkitWebViewRunJavascript, "webkit_web_view_run_javascript")
 	bind(w, &webkitWebViewCallAsyncJavascriptFunction, "webkit_web_view_call_async_javascript_function")
@@ -965,12 +1024,15 @@ func loadWebKit() error {
 	mustBind(w, &webkitPermissionRequestDeny, "webkit_permission_request_deny")
 	mustBind(w, &webkitJavascriptResultGetJSValue, "webkit_javascript_result_get_js_value")
 	mustBind(w, &webkitNavigationPolicyDecisionGetNavigationAction, "webkit_navigation_policy_decision_get_navigation_action")
-	bind(w, &webkitNavigationPolicyDecisionGetFrameName, "webkit_navigation_policy_decision_get_frame_name")
+	bind(w, &webkitNavigationActionGetTargetFrameInfo, "webkit_navigation_action_get_target_frame_info")
+	bind(w, &webkitFrameInfoIsMainFrame, "webkit_frame_info_is_main_frame")
 	mustBind(w, &webkitNavigationActionGetRequest, "webkit_navigation_action_get_request")
 	mustBind(w, &webkitNavigationActionGetNavigationType, "webkit_navigation_action_get_navigation_type")
 	mustBind(w, &webkitNavigationActionIsUserGesture, "webkit_navigation_action_is_user_gesture")
 	mustBind(w, &webkitURIRequestGetURI, "webkit_uri_request_get_uri")
 	mustBind(w, &webkitPolicyDecisionUse, "webkit_policy_decision_use")
+	bind(w, &webkitPolicyDecisionUseWithPolicies, "webkit_policy_decision_use_with_policies")
+	bind(w, &webkitWebsitePoliciesNewWithPolicies, "webkit_website_policies_new_with_policies")
 	mustBind(w, &webkitPolicyDecisionIgnore, "webkit_policy_decision_ignore")
 	mustBind(w, &webkitURISchemeRequestGetURI, "webkit_uri_scheme_request_get_uri")
 	mustBind(w, &webkitURISchemeRequestGetWebView, "webkit_uri_scheme_request_get_web_view")
@@ -996,4 +1058,10 @@ func loadWebKit() error {
 // connect connects a signal handler with the given user data.
 func connect(instance ptr, signal string, handler ptr, data ptr) uint64 {
 	return gSignalConnectData(instance, cs(signal), handler, data, 0, 0)
+}
+
+// connectAfter connects a signal handler that runs after the class's
+// (G_CONNECT_AFTER).
+func connectAfter(instance ptr, signal string, handler ptr, data ptr) uint64 {
+	return gSignalConnectData(instance, cs(signal), handler, data, 0, 1)
 }

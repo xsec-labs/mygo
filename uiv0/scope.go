@@ -21,7 +21,8 @@ type focusScope struct{ modal, anchor, group uint64 }
 // frame is committed, and returns the scope to restore after them.
 func (rt *engine) enterScope(e *node) focusScope {
 	saved := rt.commitScope
-	if e.flags&flagModal != 0 {
+	if e.flags&flagModal != 0 && !rt.commitHidden {
+		// A Hidden dialog scopes nothing.
 		rt.commitScope = focusScope{modal: e.id}
 		rt.modal, rt.modalLayer = e.id, 0
 		for l := e; l.parent != nil; l = l.parent {
@@ -30,14 +31,17 @@ func (rt *engine) enterScope(e *node) focusScope {
 			}
 		}
 	}
-	if a := e.popover; a != nil {
+	if a := e.resolve(e.popover); a != nil {
 		// A popover opened from a dialog is in the dialog.
 		rt.commitScope = focusScope{modal: a.st.scope, anchor: a.id}
 	}
 	if e.focusGroup != 0 && rt.commitScope.group == 0 {
 		// The outermost group: those inside it are part of it.
 		rt.commitScope.group = e.id
-		rt.groups[e.id] = groupInfo{orient: e.focusGroup, selects: e.groupSelects, rtl: e.rtl()}
+		rt.groups[e.id] = groupInfo{
+			orient: e.focusGroup, selects: e.groupSelects, rtl: e.rtl(),
+			chooses: e.role == RoleRadioGroup || e.role == RoleTabList,
+		}
 	}
 	e.st.scope = rt.commitScope.modal
 	return saved
@@ -49,6 +53,23 @@ func (rt *engine) arrangeFocus() {
 	order, scopes := rt.focusOrder, rt.focusScopes
 	if slices.ContainsFunc(scopes, func(sc focusScope) bool { return sc.anchor != 0 }) {
 		rt.placePopovers(order, scopes)
+	}
+	// The focus in an overlay that went goes back to the element that had
+	// it as the overlay opened, rather than to the first element of the
+	// dialog on top, which may be the one the overlay opened from. prune
+	// forgets the overlay after (restoreFocus). The focus may be nowhere,
+	// as a dialog with nothing to focus took it.
+	built := func(id uint64) bool {
+		s := rt.states[id]
+		return s != nil && s.seen == rt.frame && s.pass == rt.pass
+	}
+	if !built(rt.focused) {
+		for id, opener := range rt.openers {
+			if !built(id) && built(opener) {
+				rt.focused = opener
+				break
+			}
+		}
 	}
 	// A focus in what the frame did not build is the one of an overlay that
 	// just closed: it goes back to the element that had it as the overlay
@@ -64,6 +85,9 @@ func (rt *engine) arrangeFocus() {
 // it.
 func (rt *engine) focusIntoModal() {
 	if m := rt.modal; m != 0 && rt.scopeOf(rt.focused) != m {
+		// Nothing behind the dialog keeps it, even when the dialog has
+		// nothing to take it: the opener has it back as the dialog closes.
+		rt.focused = 0
 		for i, sc := range rt.focusScopes {
 			if sc.modal == m {
 				rt.focused = rt.focusOrder[i]
@@ -132,7 +156,7 @@ func (rt *engine) overlayShortcut(e *node, mods Modifiers, key Key) bool {
 	for i, d := range rt.delivered {
 		if d.id == id && d.mods == mods && d.key == key {
 			rt.delivered = append(rt.delivered[:i], rt.delivered[i+1:]...)
-			rt.consumed = true
+			rt.consumed, rt.shortcutRepeat = true, d.repeat
 			if rt.focusWithin(id) {
 				rt.focusVisible = true
 			}
@@ -163,9 +187,10 @@ func (rt *engine) focusWithin(id uint64) bool {
 	return false
 }
 
-// openOverlay notes, as overlay back opens, the element that had the focus,
-// to give it back as the overlay closes (restoreFocus).
-func (rt *engine) openOverlay(back *node, had uint64) {
+// openOverlay notes, as overlay id opens, opener, the element that had
+// the focus before it was built, to give it back as the overlay closes
+// (restoreFocus).
+func (rt *engine) openOverlay(back *node, opener uint64) {
 	if back.st.born != rt.frame {
 		return
 	}
@@ -173,7 +198,7 @@ func (rt *engine) openOverlay(back *node, had uint64) {
 		rt.openers = map[uint64]uint64{}
 	}
 	if _, ok := rt.openers[back.id]; !ok {
-		rt.openers[back.id] = had
+		rt.openers[back.id] = opener
 	}
 }
 
@@ -203,8 +228,8 @@ func (c *context) insideModal() bool {
 		if p.id == m {
 			return true
 		}
-		if p.popover != nil {
-			p = p.popover // a popover is where its anchor is
+		if a := p.resolve(p.popover); a != nil {
+			p = a // a popover is where its anchor is
 			continue
 		}
 		p = p.parent
@@ -246,9 +271,10 @@ func (e *node) OverlayShortcut(mods Modifiers, key Key) bool {
 // closes then, the press going on to what is under the pointer, as
 // PopoverBase does. The last press decides: one on the button opening a
 // popover after a press elsewhere, as on a web view's page, in the same
-// frame, keeps it open.
+// frame, keeps it open. A press before the element showed, as the one
+// opening it, is not outside it: an Overlay opened by a press stays.
 func (e *node) PressedOutside() bool {
-	if !e.hasState() || len(e.c.rt.downs) == 0 {
+	if !e.hasState() || len(e.c.rt.downs) == 0 || e.st.born == e.c.rt.frame {
 		return false
 	}
 	rt := e.c.rt
@@ -274,19 +300,40 @@ func (rt *engine) pressedAbove(id uint64, e *node) bool {
 	return own > uint8(LayerDefault)+1 && s != nil && s.layer > own
 }
 
+// PressedInside reports whether the pointer went down since the last
+// frame on the element, inside it, or in a popover attached to it, as
+// PressedOutside reports one outside. Unlike Pressed and Clicked, the
+// element does not take the pointer.
+func (e *node) PressedInside() bool {
+	if !e.hasState() || len(e.c.rt.downs) == 0 {
+		return false
+	}
+	rt := e.c.rt
+	return rt.pressedWithin(rt.downs[len(rt.downs)-1], e)
+}
+
 // pressedWithin reports whether element id of the last frame is e, inside it,
 // the element e is attached to, or in an overlay attached to one of them.
 func (rt *engine) pressedWithin(id uint64, e *node) bool {
 	var anchor uint64
-	if e.popover != nil {
+	if e.popover.id != 0 {
 		anchor = e.popover.id
 	}
+	return rt.leadsTo(id, e.id, anchor)
+}
+
+// leadsTo reports whether element id of the last frame is target, or
+// anchor when it is not 0, inside one of them, or in an overlay attached
+// to one of them or to an element inside: a popover is where its anchor
+// is, as a menu's panel by the element it opened from, and a submenu's by
+// its item.
+func (rt *engine) leadsTo(id, target, anchor uint64) bool {
 	s := rt.states[id]
 	for range 1000 { // against cycles of anchors
 		if s == nil {
 			return false
 		}
-		if s.id == e.id || anchor != 0 && s.id == anchor {
+		if s.id == target || anchor != 0 && s.id == anchor {
 			return true
 		}
 		next := s.parent

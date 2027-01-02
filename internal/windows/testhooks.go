@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -19,10 +20,37 @@ import (
 
 // TestActivateMenuItem activates an item of a window's menu bar, found by
 // the labels along its path, e.g. TestActivateMenuItem(hwnd, "File", "New").
+// plugins/automation's menu request chooses items with it too.
 func TestActivateMenuItem(hwnd uintptr, path ...string) error {
+	w, cmd, err := menuCommandAt(hwnd, path)
+	if err == nil {
+		theBackend.menuCommand(cmd, w)
+	}
+	return err
+}
+
+// TestMenuItemEnabled reports whether an item of a window's menu bar,
+// found as TestActivateMenuItem finds it, is enabled once its menu opens.
+func TestMenuItemEnabled(hwnd uintptr, path ...string) (bool, error) {
+	_, cmd, err := menuCommandAt(hwnd, path)
+	if err != nil {
+		return false, err
+	}
+	e := theBackend.menus.entries[cmd]
+	procSendMessageW.Call(hwnd, wmInitMenuPopup, e.menu, 0)
+	state, _, _ := procGetMenuState.Call(e.menu, uintptr(cmd), mfByCommand)
+	if uint32(state) == 0xFFFFFFFF {
+		return false, fmt.Errorf("mygo: no state for menu item %q", path[len(path)-1])
+	}
+	return state&mfGrayed == 0, nil
+}
+
+// menuCommandAt finds an item of a window's menu bar by the labels along
+// its path, and returns the window and the item's command.
+func menuCommandAt(hwnd uintptr, path []string) (*window, uint16, error) {
 	w := theBackend.windows[hwnd]
 	if w == nil || w.menu == nil {
-		return fmt.Errorf("mygo: the window has no menu bar")
+		return nil, 0, fmt.Errorf("mygo: the window has no menu bar")
 	}
 	items := w.menu.Items
 	for i, label := range path {
@@ -35,23 +63,29 @@ func TestActivateMenuItem(hwnd uintptr, path ...string) error {
 			if i == len(path)-1 {
 				for cmd, e := range theBackend.menus.entries {
 					if e.uid == it.ID && e.owner == w.owner {
-						theBackend.menuCommand(cmd, w)
-						return nil
+						return w, cmd, nil
 					}
 				}
-				return fmt.Errorf("mygo: menu item %q is not a command", label)
+				return nil, 0, fmt.Errorf("mygo: menu item %q is not a command", label)
 			}
 			if it.Submenu == nil {
-				return fmt.Errorf("mygo: menu %q has no submenu", label)
+				return nil, 0, fmt.Errorf("mygo: menu %q has no submenu", label)
 			}
 			items = it.Submenu.Items
 			break
 		}
 		if !found {
-			return fmt.Errorf("mygo: no menu item %q", label)
+			return nil, 0, fmt.Errorf("mygo: no menu item %q", label)
 		}
 	}
-	return nil
+	return nil, 0, fmt.Errorf("mygo: no menu item")
+}
+
+// TestEditRole runs an edit role, including those the core leaves out of
+// Windows menus, such as pasteAndMatchStyle.
+func TestEditRole(hwnd uintptr, role string) bool {
+	w := theBackend.windows[hwnd]
+	return w != nil && editRole(w, role)
 }
 
 // TestMenuBarShown reports whether a window shows its menu bar.
@@ -71,12 +105,56 @@ func TestEnterMenuBar(hwnd uintptr) bool {
 	return true
 }
 
+// TestInMenuLoop reports whether a window runs a menu loop, of its bar or
+// a popup, which reads the keys typed from then on.
+func TestInMenuLoop(hwnd uintptr) bool {
+	w := theBackend.windows[hwnd]
+	return w != nil && w.inMenu
+}
+
 // TestForeground brings a window to the front, where the keyboard types,
 // and reports whether it came.
 func TestForeground(hwnd uintptr) bool {
 	procSetForegroundWindow.Call(hwnd)
 	fg, _, _ := procGetForegroundWindow.Call()
 	return fg == hwnd
+}
+
+// TestMouseActivate sends WM_MOUSEACTIVATE to the deepest child window at
+// (x, y) DIPs in hwnd's client area, with HTCLIENT and WM_LBUTTONDOWN, and
+// returns its reply and window class name.
+func TestMouseActivate(hwnd uintptr, x, y float64) (res uintptr, class string) {
+	w := theBackend.windows[hwnd]
+	if w == nil {
+		return 0, ""
+	}
+	scale := float64(dpiOf(w.hwnd)) / 96
+	pt := point{int32(x * scale), int32(y * scale)}
+	childAt := user32.NewProc("ChildWindowFromPointEx")
+	const cwpSkipInvisible, cwpSkipDisabled = 0x1, 0x2
+	cur := w.hwnd
+	for {
+		next, _, _ := childAt.Call(cur, uintptr(uint32(pt.X))|uintptr(uint32(pt.Y))<<32, cwpSkipInvisible|cwpSkipDisabled)
+		if next == 0 || next == cur {
+			break
+		}
+		var scr point
+		procClientToScreen.Call(cur, uintptr(unsafe.Pointer(&scr)))
+		pt.X += scr.X
+		pt.Y += scr.Y
+		procScreenToClient.Call(next, uintptr(unsafe.Pointer(&pt)))
+		cur = next
+	}
+	var buf [64]uint16
+	n, _, _ := procGetClassNameW.Call(cur, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+	prevPageUp := w.atePageUp
+	defer func() { w.atePageUp = prevPageUp }()
+	if w.surface != nil {
+		prev := w.surface.ateUp
+		defer func() { w.surface.ateUp = prev }()
+	}
+	res, _, _ = procSendMessageW.Call(cur, wmMouseActivate, w.hwnd, htClient|uintptr(wmLButtonDown)<<16)
+	return res, syscall.UTF16ToString(buf[:n])
 }
 
 // TestEndMenu leaves the menus, as Escape does.
@@ -232,6 +310,10 @@ func TestComposed(hwnd uintptr) (noRedirect, composed bool) {
 	return w.noRedirect, c != nil && c.comp != nil && c.comp.dev != nil && c.comp.dev == theBackend.comp
 }
 
+// TestCanCompose reports whether DirectComposition is available, which
+// windows without a redirection bitmap need.
+func TestCanCompose() bool { return theBackend.composition() != nil }
+
 // TestLoseComposition takes the DirectComposition device away, as a draw
 // that finds it invalid does, or, with removed, signals that its GPU device
 // was removed. It reports false without a device, or, with removed,
@@ -271,6 +353,16 @@ func TestTopNonClient(hwnd uintptr) (px, want int32) {
 	return origin.Y - r.Top, want
 }
 
+// TestFrameExtension returns how far a window's frame extends over the top
+// and the bottom of its client area, -1 for all over.
+func TestFrameExtension(hwnd uintptr) (top, bottom int32) {
+	w := theBackend.windows[hwnd]
+	if w == nil {
+		return 0, 0
+	}
+	return w.glass.Top, w.glass.Bottom
+}
+
 // TestClickSurface clicks (x, y), in DIPs, in a window showing native UI,
 // with the messages a mouse sends. It reports false for a window showing a
 // web page.
@@ -288,46 +380,113 @@ func TestClickSurface(hwnd uintptr, x, y float64) bool {
 	return true
 }
 
-// TestInputClick clicks a point of a window showing native UI with the
-// system's input, as a mouse does: the window it lands on activates as
-// for the user. The system delivers the click later, through the thread's
-// queue: TestInputClick handles the messages that come until the release
-// reaches a window of the app, so that the app handled the click when it
-// returns. It reports false for a window showing a web page, and when no
-// release came in 10 seconds, missed describes the window under the
-// point, which took the click.
+func screenPointForInput(w *window, x, y float64) point {
+	target, dpi := w.hwnd, dpiOf(w.hwnd)
+	if w.surface != nil {
+		target, dpi = w.surface.hwnd, w.surface.dpi()
+	}
+	scale := float64(dpi) / 96
+	pt := point{int32(x * scale), int32(y * scale)}
+	procClientToScreen.Call(target, uintptr(unsafe.Pointer(&pt)))
+	return pt
+}
+
+func pumpInputMessages(stopMsg uint32) (stopped, gotQuit bool) {
+	var m msg
+	for {
+		if r, _, _ := procPeekMessageW.Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0, pmRemove); r == 0 {
+			return false, false
+		}
+		if m.Message == wmQuit {
+			procPostQuitMessage.Call(m.WParam) // for the loop running outside
+			return false, true
+		}
+		procTranslateMessage.Call(uintptr(unsafe.Pointer(&m)))
+		procDispatchMessageW.Call(uintptr(unsafe.Pointer(&m)))
+		if stopMsg != 0 && m.Message == stopMsg {
+			return true, false
+		}
+	}
+}
+
+// TestInputClick clicks a point of a window with the system's input, as a
+// mouse does: the window it lands on activates as for the user. For native
+// UI, it handles the messages that come until the release reaches a window
+// of the app, so that the app handled the click when it returns; when no
+// release came in 10 seconds, missed describes the window under the point.
+// For a window showing a web page, WebView2 handles the click in its own
+// process, so callers wait on the page after TestInputClick returns.
 func TestInputClick(hwnd uintptr, x, y float64) (ok bool, missed string) {
 	w := theBackend.windows[hwnd]
-	if w == nil || w.surface == nil {
+	if w == nil {
 		return false, ""
 	}
-	scale := float64(w.surface.dpi()) / 96
-	pt := point{int32(x * scale), int32(y * scale)}
-	procClientToScreen.Call(w.surface.hwnd, uintptr(unsafe.Pointer(&pt)))
+	pt := screenPointForInput(w, x, y)
 	user32.NewProc("SetCursorPos").Call(uintptr(pt.X), uintptr(pt.Y))
 	mouse := user32.NewProc("mouse_event")
 	const leftDown, leftUp = 0x0002, 0x0004
 	mouse.Call(leftDown, 0, 0, 0, 0)
 	mouse.Call(leftUp, 0, 0, 0, 0)
+	if w.surface == nil {
+		pumpInputMessages(0)
+		return true, ""
+	}
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); {
 		procMsgWaitForMultipleObjectsEx.Call(0, 0, 100, qsAllInput, mwmoInputAvailable)
-		var m msg
-		for {
-			if r, _, _ := procPeekMessageW.Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0, pmRemove); r == 0 {
-				break
-			}
-			if m.Message == wmQuit {
-				procPostQuitMessage.Call(m.WParam) // for the loop running outside
-				return true, "the app quit"
-			}
-			procTranslateMessage.Call(uintptr(unsafe.Pointer(&m)))
-			procDispatchMessageW.Call(uintptr(unsafe.Pointer(&m)))
-			if m.Message == wmLButtonUp {
-				return true, ""
-			}
+		if gotUp, gotQuit := pumpInputMessages(wmLButtonUp); gotUp {
+			return true, ""
+		} else if gotQuit {
+			return true, "the app quit"
 		}
 	}
 	return true, windowAt(pt)
+}
+
+// TestInputMove moves the system pointer to (x, y) DIPs in hwnd's content.
+func TestInputMove(hwnd uintptr, x, y float64) bool {
+	w := theBackend.windows[hwnd]
+	if w == nil {
+		return false
+	}
+	pt := screenPointForInput(w, x, y)
+	setCursor := user32.NewProc("SetCursorPos")
+	setCursor.Call(uintptr(pt.X-10), uintptr(pt.Y))
+	const mouseMove = 0x0001
+	user32.NewProc("mouse_event").Call(mouseMove, 10, 0, 0, 0)
+	setCursor.Call(uintptr(pt.X), uintptr(pt.Y))
+	pumpInputMessages(0)
+	return true
+}
+
+// TestInputWheel turns the mouse wheel a notch down at (x, y) DIPs in
+// hwnd's content using system input.
+func TestInputWheel(hwnd uintptr, x, y float64) bool {
+	w := theBackend.windows[hwnd]
+	if w == nil {
+		return false
+	}
+	pt := screenPointForInput(w, x, y)
+	user32.NewProc("SetCursorPos").Call(uintptr(pt.X), uintptr(pt.Y))
+	const mouseWheel = 0x0800
+	delta := int32(-120)
+	user32.NewProc("mouse_event").Call(mouseWheel, 0, 0, uintptr(uint32(delta)), 0)
+	pumpInputMessages(0)
+	return true
+}
+
+// TestWebViewChildEnabled reports whether WebView2's Chrome_WidgetWin_0 child
+// window under hwnd is enabled.
+func TestWebViewChildEnabled(hwnd uintptr) (enabled, ok bool) {
+	w := theBackend.windows[hwnd]
+	if w == nil {
+		return false, false
+	}
+	child := w.webViewChild()
+	if child == 0 {
+		return false, false
+	}
+	r, _, _ := user32.NewProc("IsWindowEnabled").Call(child)
+	return r != 0, true
 }
 
 // windowAt describes the top-level window at a point of the screen, in
@@ -472,6 +631,19 @@ func TestPressMenuKey(letter byte) bool {
 	return true
 }
 
+// TestPopupItemEnabled reports whether the item labeled label of a popup
+// menu the main thread shows is enabled, and whether there is one.
+func TestPopupItemEnabled(label string) (enabled, ok bool) {
+	for _, h := range threadPopups() {
+		hmenu, _, _ := procSendMessageW.Call(h, mnGetHMenu, 0, 0)
+		if i := slices.Index(popupLabels(h), label); i >= 0 {
+			state, _, _ := procGetMenuState.Call(hmenu, uintptr(i), mfByPosition)
+			return state&mfGrayed == 0, uint32(state) != 0xFFFFFFFF
+		}
+	}
+	return false, false
+}
+
 const (
 	mnGetHMenu = 0x01E1
 	mfHilite   = 0x0080
@@ -520,6 +692,43 @@ func popupLabels(h uintptr) []string {
 		labels = append(labels, label)
 	}
 	return labels
+}
+
+// PopupItemWidth is how wide an item MyGo draws of a popup menu shows,
+// and how wide it needs to be for all it draws, in pixels.
+type PopupItemWidth struct {
+	Label        string
+	Shown, Needs int32
+}
+
+// TestPopupItemWidths returns the widths of the items MyGo draws of the
+// popup menus the main thread shows for a window, but separators: none
+// where Windows draws them (Windows 10). known is whether MyGo knows,
+// from items drawn, how much Windows widens them at the window's DPI.
+func TestPopupItemWidths(hwnd uintptr) (items []PopupItemWidth, known bool) {
+	getItemInfo := user32.NewProc("GetMenuItemInfoW")
+	getItemRect := user32.NewProc("GetMenuItemRect")
+	dpi := dpiOf(hwnd)
+	for _, h := range threadPopups() {
+		hmenu, _, _ := procSendMessageW.Call(h, mnGetHMenu, 0, 0)
+		n, _, _ := procGetMenuItemCount.Call(hmenu)
+		for i := range int(int32(n)) {
+			mi := menuItemInfo{Mask: miimData}
+			mi.Size = uint32(unsafe.Sizeof(mi))
+			getItemInfo.Call(hmenu, uintptr(i), 1, uintptr(unsafe.Pointer(&mi)))
+			l := theBackend.menus.looks[mi.ItemData]
+			if l == nil || l.separator {
+				continue
+			}
+			var r rect
+			if ok, _, _ := getItemRect.Call(0, hmenu, uintptr(i), uintptr(unsafe.Pointer(&r))); ok == 0 {
+				continue
+			}
+			items = append(items, PopupItemWidth{l.label, r.Right - r.Left, theBackend.itemWidth(l, dpi)})
+		}
+	}
+	_, known = theBackend.menuExtra[dpi]
+	return items, known
 }
 
 var (
@@ -643,6 +852,24 @@ func TestSurfaceKey(hwnd uintptr, vk byte, mods ...byte) bool {
 	return true
 }
 
+// TestGeneralAutofill reports whether WebView2 saves and suggests what is
+// typed into a window's page. ok is false without a web view or a runtime
+// with ICoreWebView2Settings4.
+func TestGeneralAutofill(hwnd uintptr) (on, ok bool) {
+	w := theBackend.windows[hwnd]
+	if w == nil || w.settings == 0 {
+		return false, false
+	}
+	s4 := queryInterface(w.settings, &iidICoreWebView2Settings4)
+	if s4 == 0 {
+		return false, false
+	}
+	defer release(s4)
+	var v int32
+	comCall(s4, set4GetIsGeneralAutofillEnabled, uintptr(unsafe.Pointer(&v)))
+	return v != 0, true
+}
+
 // TestBrowserAcceleratorKeys reports whether WebView2's own keys (F5 and
 // Ctrl+R reloading, Ctrl+P printing, ...) work in a window's page; ok is
 // false without a web view or a runtime with ICoreWebView2Settings3.
@@ -659,6 +886,86 @@ func TestBrowserAcceleratorKeys(hwnd uintptr) (on, ok bool) {
 	var v int32
 	comCall(s3, set3GetAreBrowserAcceleratorKeysEnabled, uintptr(unsafe.Pointer(&v)))
 	return v != 0, true
+}
+
+// TestPageGestures reports whether a swipe navigates and a pinch zooms
+// the page of a window, or with webView 0 or more, of its web view of that
+// index, as its WebView2 settings say. ok is false without that page's web
+// view or a runtime with ICoreWebView2Settings6.
+func TestPageGestures(hwnd uintptr, webView int) (swipe, pinch, ok bool) {
+	w := theBackend.windows[hwnd]
+	if w != nil && webView >= 0 {
+		if webView >= len(w.webViews) {
+			return false, false, false
+		}
+		w = w.webViews[webView]
+	}
+	if w == nil || w.settings == 0 {
+		return false, false, false
+	}
+	s6 := queryInterface(w.settings, &iidICoreWebView2Settings6)
+	if s6 == 0 {
+		return false, false, false
+	}
+	defer release(s6)
+	var sw, pz int32
+	comCall(s6, set6GetIsSwipeNavigationEnabled, uintptr(unsafe.Pointer(&sw)))
+	comCall(s6, set5GetIsPinchZoomEnabled, uintptr(unsafe.Pointer(&pz)))
+	return sw != 0, pz != 0, true
+}
+
+// TestZoomControl reports whether the user may zoom the page of a window,
+// or with webView 0 or more, of its web view of that index, with
+// Ctrl+wheel, as its WebView2 settings say. ok is false without that
+// page's web view.
+func TestZoomControl(hwnd uintptr, webView int) (on, ok bool) {
+	w := theBackend.windows[hwnd]
+	if w != nil && webView >= 0 {
+		if webView >= len(w.webViews) {
+			return false, false
+		}
+		w = w.webViews[webView]
+	}
+	if w == nil || w.settings == 0 {
+		return false, false
+	}
+	var v int32
+	comCall(w.settings, setGetIsZoomControlEnabled, uintptr(unsafe.Pointer(&v)))
+	return v != 0, true
+}
+
+// TestUserZoom zooms the page of a window as the user's Ctrl+wheel does:
+// it puts the controller's zoom behind SetZoom's back, reads it back, and
+// then runs what the controller's ZoomFactorChanged runs, which WebView2
+// raises for the user's zoom but not for put_ZoomFactor. hr is
+// put_ZoomFactor's result. ok is false without a web view.
+func TestUserZoom(hwnd uintptr, f float64) (got float64, hr uintptr, ok bool) {
+	w := theBackend.windows[hwnd]
+	if w == nil || w.controller == 0 {
+		return 0, 0, false
+	}
+	hr = comCallFloat(w.controller, ctlPutZoomFactor, f)
+	comCall(w.controller, ctlGetZoomFactor, uintptr(unsafe.Pointer(&got)))
+	w.zoomFactorChanged()
+	return got, hr, true
+}
+
+// TestWheelSurface turns a mouse's wheel a notch down at (x, y), in DIPs,
+// in a window showing native UI, with the message Windows sends for it,
+// over whatever shows there: the content, or a web view's page.
+func TestWheelSurface(hwnd uintptr, x, y float64) bool {
+	w := theBackend.windows[hwnd]
+	if w == nil || w.surface == nil {
+		return false
+	}
+	dpi := float64(w.surface.dpi()) / 96
+	pt := point{int32(x * dpi), int32(y * dpi)}
+	procClientToScreen.Call(w.surface.hwnd, uintptr(unsafe.Pointer(&pt)))
+	down := int16(-120) // WHEEL_DELTA, toward the user
+	wp := uintptr(uint16(down)) << 16
+	lp := uintptr(uint16(int16(pt.Y)))<<16 | uintptr(uint16(int16(pt.X)))
+	procSendMessageW.Call(w.surface.hwnd, wmMouseWheel, wp, lp)
+	return true
 }
 
 // TestPinchSurface pinches a touchpad at (x, y), in DIPs, in a window
@@ -682,4 +989,239 @@ func TestPinchSurface(hwnd uintptr, x, y, scale float64) (float64, bool) {
 	lp := uintptr(uint16(int16(pt.Y)))<<16 | uintptr(uint16(int16(pt.X)))
 	procSendMessageW.Call(w.surface.hwnd, wmMouseWheel, wp, lp)
 	return math.Exp(float64(delta) / 120 * math.Ln2 / 3), true
+}
+
+// TestMaximizedRects returns, in pixels, a window's rectangle, the part of
+// it DWM shows (without its invisible borders), its client area on the
+// screen, and the monitor and work area it is on, and whether it is
+// zoomed.
+func TestMaximizedRects(hwnd uintptr) (window, shown, client, monitor, work [4]int32, zoomed bool) {
+	var r, s, c rect
+	procGetWindowRect.Call(hwnd, uintptr(unsafe.Pointer(&r)))
+	procDwmGetWindowAttribute.Call(hwnd, dwmwaExtendedFrameBounds, uintptr(unsafe.Pointer(&s)), unsafe.Sizeof(s))
+	procGetClientRect.Call(hwnd, uintptr(unsafe.Pointer(&c)))
+	var origin point
+	procClientToScreen.Call(hwnd, uintptr(unsafe.Pointer(&origin)))
+	mon, _, _ := procMonitorFromWindow.Call(hwnd, monitorDefaultToNearest)
+	mi := monitorInfo(mon)
+	z, _, _ := procIsZoomed.Call(hwnd)
+	four := func(r rect) [4]int32 { return [4]int32{r.Left, r.Top, r.Right, r.Bottom} }
+	return four(r), four(s), [4]int32{origin.X, origin.Y, origin.X + c.Right, origin.Y + c.Bottom}, four(mi.Monitor), four(mi.Work), z != 0
+}
+
+// TestHitTest reports what Windows' hit test answers at a point of a
+// window, in pixels from the top-left of its client area (negative from
+// the right or the bottom): the answer of the topmost visible window
+// there, the top edge above the webview or the surface, or the window
+// itself.
+func TestHitTest(hwnd uintptr, x, y int32) uintptr {
+	w := theBackend.windows[hwnd]
+	if w == nil {
+		return 0
+	}
+	var c rect
+	procGetClientRect.Call(hwnd, uintptr(unsafe.Pointer(&c)))
+	if x < 0 {
+		x += c.Right
+	}
+	if y < 0 {
+		y += c.Bottom
+	}
+	const cwpSkipInvisible = 1
+	child, _, _ := user32.NewProc("ChildWindowFromPointEx").Call(hwnd, uintptr(uint32(x))|uintptr(uint32(y))<<32, cwpSkipInvisible)
+	if child == 0 {
+		child = hwnd
+	}
+	pt := point{x, y}
+	procClientToScreen.Call(hwnd, uintptr(unsafe.Pointer(&pt)))
+	lp := uintptr(uint16(int16(pt.Y)))<<16 | uintptr(uint16(int16(pt.X)))
+	hit, _, _ := procSendMessageW.Call(child, wmNCHitTest, 0, lp)
+	return hit
+}
+
+// TestMenuItemIcon reports the size, in DIPs, of the icon an item of a
+// window's menu bar shows, 0 by 0 for none, and whether it is checked.
+func TestMenuItemIcon(hwnd uintptr, path ...string) (width, height int, checked bool, err error) {
+	w := theBackend.windows[hwnd]
+	if w == nil || w.menu == nil {
+		return 0, 0, false, fmt.Errorf("mygo: the window has no menu bar")
+	}
+	items := w.menu.Items
+	var uid int
+	for i, label := range path {
+		found := false
+		for _, it := range items {
+			if it.Label != label {
+				continue
+			}
+			found = true
+			if i == len(path)-1 {
+				uid = it.ID
+			} else if it.Submenu != nil {
+				items = it.Submenu.Items
+			}
+			break
+		}
+		if !found {
+			return 0, 0, false, fmt.Errorf("mygo: no menu item %q", label)
+		}
+	}
+	for cmd, e := range theBackend.menus.entries {
+		if e.uid != uid || e.owner != w.owner {
+			continue
+		}
+		mi := menuItemInfo{Mask: miimBitmap | miimState}
+		mi.Size = uint32(unsafe.Sizeof(mi))
+		user32.NewProc("GetMenuItemInfoW").Call(e.menu, uintptr(cmd), 0, uintptr(unsafe.Pointer(&mi)))
+		checked = mi.State&mfsChecked != 0
+		dpi := dpiOf(hwnd)
+		switch {
+		case e.look != nil && e.look.icon != nil && e.look.icons && drawMenuIcon != nil:
+			if img := iconAt(e.look.icon, toPx(16, dpi), 0); img != nil {
+				width, height = toDIP(int32(img.W), dpi), toDIP(int32(img.H), dpi)
+			}
+		case e.look == nil && mi.BmpItem != 0:
+			var ds dibSection
+			procGetObjectW.Call(mi.BmpItem, unsafe.Sizeof(ds), uintptr(unsafe.Pointer(&ds)))
+			width, height = toDIP(ds.bmWidth, dpi), toDIP(ds.bmHeight, dpi)
+		}
+		return width, height, checked, nil
+	}
+	return 0, 0, false, fmt.Errorf("mygo: menu item %q is not a command", path[len(path)-1])
+}
+
+// TestGDIObjects returns how many GDI objects the process holds, which a
+// menu's bitmaps count in.
+func TestGDIObjects() int {
+	const grGDIObjects = 0
+	process, _ := syscall.GetCurrentProcess()
+	n, _, _ := user32.NewProc("GetGuiResources").Call(uintptr(process), grGDIObjects)
+	return int(n)
+}
+
+// TestRightClickPage right-clicks (x, y), in CSS pixels, in the page of a
+// window's web view, with the mouse events of the DevTools protocol, as a
+// mouse does. The page's context menu opens later. It reports false for a
+// window without a web view.
+func TestRightClickPage(hwnd uintptr, x, y float64) bool {
+	w := theBackend.windows[hwnd]
+	if w == nil || w.webview == 0 {
+		return false
+	}
+	for _, typ := range []string{"mousePressed", "mouseReleased"} {
+		w.devtools("Input.dispatchMouseEvent", fmt.Sprintf(`{"type":%q,"x":%g,"y":%g,"button":"right","buttons":2,"clickCount":1}`, typ, x, y), nil)
+	}
+	return true
+}
+
+// TestPageMenu returns the labels of the items of the popup menu the main
+// thread shows, without their mnemonics' ampersands, "-" for separators,
+// and false when it shows none: a page's context menu MyGo draws. The
+// menu WebView2 draws itself is not MyGo's to read.
+func TestPageMenu() ([]string, bool) {
+	popups := threadPopups()
+	if len(popups) == 0 {
+		return nil, false
+	}
+	labels := popupLabels(popups[0])
+	for i, l := range labels {
+		labels[i] = withoutAmpersands(l)
+	}
+	return labels, true
+}
+
+// TestChoosePageMenuItem chooses the item labeled label, without its
+// mnemonic's ampersand, of that menu, and reports whether it has one.
+func TestChoosePageMenuItem(label string) bool {
+	popups := threadPopups()
+	if len(popups) == 0 {
+		return false
+	}
+	for _, l := range popupLabels(popups[0]) {
+		if withoutAmpersands(l) == label {
+			return TestChoosePopupItem(l)
+		}
+	}
+	return false
+}
+
+// TestBackgroundThrottlingOff reports whether the page of a window, or of
+// its first web view, keeps running while it can't be seen: WebView2's
+// browser runs with unthrottledArguments, the one setting, which all
+// pages share.
+func TestBackgroundThrottlingOff(hwnd uintptr, webView bool) (off bool, settings int) {
+	w := theBackend.windows[hwnd]
+	if w != nil && webView {
+		if len(w.webViews) == 0 {
+			return false, 0
+		}
+		w = w.webViews[0]
+	}
+	if w == nil || w.controller == 0 {
+		return false, 0
+	}
+	return theBackend.envUnthrottled, 1
+}
+
+// TestThumbBarLive reports whether the shell has the window's thumbnail
+// toolbar, which it has once the taskbar button exists. Call on the main thread.
+func TestThumbBarLive(hwnd uintptr) bool {
+	w := theBackend.windows[hwnd]
+	return w != nil && w.thumb.live
+}
+
+// TestBadgeShown reports whether the shell has the app's badge as the
+// overlay of the window's taskbar button. Call on the main thread.
+func TestBadgeShown(hwnd uintptr) bool {
+	w := theBackend.windows[hwnd]
+	return w != nil && w.badgeShown
+}
+
+// TestThumbButtonClicked posts the WM_COMMAND the shell sends when the
+// user clicks a thumbnail toolbar button, with the button's id.
+func TestThumbButtonClicked(hwnd uintptr, id int) {
+	procPostMessageW.Call(hwnd, wmCommand, uintptr(uint16(id))|uintptr(thbnClicked)<<16, 0)
+}
+
+// TestKeyboard says where keys typed now go, as seen from hwnd: the
+// foreground window, and the window with the keyboard on its thread
+// (GetGUIThreadInfo), for a test to tell where a key it pressed went.
+func TestKeyboard(hwnd uintptr) string {
+	var info struct {
+		size, flags                                        uint32
+		active, focus, capture, menuOwner, moveSize, caret uintptr
+		caretRect                                          rect
+	}
+	info.size = uint32(unsafe.Sizeof(info))
+	fg, _, _ := procGetForegroundWindow.Call()
+	if r, _, err := user32.NewProc("GetGUIThreadInfo").Call(0, uintptr(unsafe.Pointer(&info))); r == 0 {
+		return fmt.Sprintf("foreground %s, keyboard unknown (%v)", describeWindow(hwnd, fg), err)
+	}
+	return fmt.Sprintf("foreground %s, active %s, keyboard %s", describeWindow(hwnd, fg), describeWindow(hwnd, info.active), describeWindow(hwnd, info.focus))
+}
+
+// describeWindow names other as seen from hwnd: hwnd itself, its surface,
+// another window of the app or another process's, with its class.
+func describeWindow(hwnd, other uintptr) string {
+	if other == 0 {
+		return "none"
+	}
+	var buf [64]uint16
+	n, _, _ := procGetClassNameW.Call(other, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+	class := syscall.UTF16ToString(buf[:n])
+	switch w := theBackend.windows[hwnd]; {
+	case other == hwnd:
+		return "the window"
+	case w != nil && w.surface != nil && other == w.surface.hwnd:
+		return "the window's surface"
+	}
+	if w := theBackend.windows[other]; w != nil {
+		return fmt.Sprintf("another window of the app (%q, %s)", w.Title(), class)
+	}
+	var pid uint32
+	procGetWindowThreadProcessId.Call(other, uintptr(unsafe.Pointer(&pid)))
+	if pid == uint32(syscall.Getpid()) {
+		return fmt.Sprintf("a window of the app (%s)", class)
+	}
+	return fmt.Sprintf("another process's (%d, %s)", pid, class)
 }

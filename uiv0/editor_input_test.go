@@ -72,6 +72,76 @@ func TestWidgetCompositionHasOneUndoTransaction(t *testing.T) {
 	}
 }
 
+func TestWidgetCompositionCancel(t *testing.T) {
+	for _, multiline := range []bool{false, true} {
+		s := "さくら"
+		tt := inputTester(&s, multiline)
+		c := tt.h.ime.Client
+		var order platform.InputComposition
+		c.SetMarkedText(nil, "にほｎ", TextInputRange{Start: 3, End: 3})
+		tt.Frame()
+		// IMM32's Microsoft Japanese IME on Esc: WM_IME_COMPOSITION with
+		// neither string, then WM_IME_ENDCOMPOSITION.
+		order.Cancel(c)
+		order.End(c)
+		tt.Frame()
+		if got, _ := c.TextForRange(TextInputRange{End: 100}); s != "さくら" || got != s {
+			t.Fatalf("multiline %v: cancelled composition committed: value %q, document %q", multiline, s, got)
+		}
+		if _, ok := c.MarkedRange(); ok || c.Selection().Caret() != 3 {
+			t.Fatalf("multiline %v: marked text or caret left: %+v", multiline, c.Selection())
+		}
+		c.SetMarkedText(nil, "にほん", TextInputRange{Start: 3, End: 3})
+		order.Replace(c, nil, "日本")
+		order.End(c)
+		tt.Frame()
+		if s != "さくら日本" {
+			t.Fatalf("multiline %v: commit after a cancel: %q", multiline, s)
+		}
+		tt.rt.close()
+	}
+}
+
+// A cancelled composition changed nothing: undo takes back the edit
+// before it at once, not a step of its own that changes nothing.
+func TestWidgetCompositionCancelLeavesNoUndoStep(t *testing.T) {
+	for _, multiline := range []bool{false, true} {
+		s := "さくら"
+		tt := inputTester(&s, multiline)
+		c := tt.h.ime.Client
+		var order platform.InputComposition
+		tt.Type("!")
+		c.SetMarkedText(nil, "にほｎ", TextInputRange{Start: 3, End: 3})
+		tt.Frame()
+		order.Cancel(c)
+		order.End(c)
+		tt.Frame()
+		tt.Key(Cmd, KeyZ)
+		if s != "さくら" {
+			t.Fatalf("multiline %v: undo after a cancelled composition: %q", multiline, s)
+		}
+		tt.Key(Cmd|Shift, KeyZ)
+		if s != "さくら!" {
+			t.Fatalf("multiline %v: redo: %q", multiline, s)
+		}
+		tt.rt.close()
+
+		// With nothing before it, Undo has nothing to take back.
+		s = "さくら"
+		tt = inputTester(&s, multiline)
+		c = tt.h.ime.Client
+		c.SetMarkedText(nil, "にほｎ", TextInputRange{Start: 3, End: 3})
+		tt.Frame()
+		order.Cancel(c)
+		order.End(c)
+		tt.Frame()
+		if tt.rt.event(platform.SurfaceEvent{Kind: platform.SurfaceCommandEnabled, Text: "undo"}) {
+			t.Errorf("multiline %v: Undo is enabled after a cancelled composition alone", multiline)
+		}
+		tt.rt.close()
+	}
+}
+
 func TestWidgetInputPrivacyAndReadonly(t *testing.T) {
 	s := "secret😀"
 	readonly := false

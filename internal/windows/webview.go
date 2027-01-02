@@ -4,12 +4,12 @@ package windows
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"net/url"
@@ -22,69 +22,23 @@ import (
 
 	"github.com/egoist/mygo/internal/accelerator"
 	"github.com/egoist/mygo/internal/platform"
+	"github.com/egoist/mygo/internal/schemehost"
+	"github.com/egoist/mygo/internal/schemestream"
 )
 
-// Custom schemes are served from http://<scheme>.localhost/, which
-// WebView2 lets the app answer (WebResourceRequested). Chromium treats
-// *.localhost as a secure origin, and unlike https, http blocks no mixed
-// content, so pages reach ws:// and http:// URLs as on macOS and Linux.
-// The rest of MyGo sees <scheme>://localhost/ URLs.
+// Custom schemes are served from http://<scheme>.localhost/, and their
+// other hosts from http://<host>.<scheme>.localhost/ (package schemehost),
+// which WebView2 lets the app answer (WebResourceRequested). Chromium
+// treats *.localhost as a secure origin, and unlike https, http blocks no
+// mixed content, so pages reach ws:// and http:// URLs as on macOS and
+// Linux. The rest of MyGo sees <scheme>://<host>/ URLs.
 
 // webURL maps a custom scheme URL of the window to the URL the webview
 // loads.
-//
-// <scheme>://localhost/ becomes http://<scheme>.localhost/, and
-// <scheme>://<host>/ becomes http://<host>.<scheme>.localhost/, so that each
-// host is an origin of its own, as on macOS and Linux.
-func (w *window) webURL(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil || !w.hasScheme(u.Scheme) {
-		return raw
-	}
-	host, port := u.Hostname(), u.Port()
-	if host == "" {
-		return raw
-	}
-	web := u.Scheme + ".localhost"
-	if host != "localhost" {
-		web = host + "." + web
-	}
-	if port != "" {
-		web += ":" + port
-	}
-	u.Host = web
-	u.Scheme = "http"
-	return u.String()
-}
+func (w *window) webURL(raw string) string { return schemehost.WebURL(raw, w.hasScheme) }
 
 // appURL maps a URL loaded by the webview back to its custom scheme URL.
-func (w *window) appURL(raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil || u.Scheme != "http" {
-		return raw
-	}
-	rest, ok := strings.CutSuffix(u.Hostname(), ".localhost")
-	if !ok {
-		return raw
-	}
-	for _, scheme := range w.opts.Schemes {
-		host := ""
-		switch {
-		case rest == scheme:
-			host = "localhost"
-		case strings.HasSuffix(rest, "."+scheme):
-			host = strings.TrimSuffix(rest, "."+scheme)
-		default:
-			continue
-		}
-		if p := u.Port(); p != "" {
-			host += ":" + p
-		}
-		u.Scheme, u.Host = scheme, host
-		return u.String()
-	}
-	return raw
-}
+func (w *window) appURL(raw string) string { return schemehost.AppURL(raw, w.hasScheme) }
 
 func (w *window) hasScheme(s string) bool {
 	for _, x := range w.opts.Schemes {
@@ -134,6 +88,7 @@ func (w *window) withWebViewOr(fn func(), fail func(error)) {
 // failPending fails the calls waiting for the webview.
 func (w *window) failPending(err error) {
 	failCookieRequests(w, err)
+	w.abortSchemes(err)
 	pending := w.pending
 	w.pending = nil
 	for _, c := range pending {
@@ -173,11 +128,17 @@ func (w *window) createWebView() {
 		w.webViewFailed(w.b.envErr)
 		return
 	}
+	if w.opts.DataStore != nil && !w.b.hasProfiles() {
+		w.webViewFailed(errNoProfiles)
+		return
+	}
 	fail := testFailWebViews > 0
 	if fail {
 		testFailWebViews--
 	}
+	w.creating = true
 	hr := withHandler(func(hr, controller uintptr) {
+		w.creating = false
 		// A web view in a window of native UI gets a composition
 		// controller, whose controller closes it.
 		closeController := func() {
@@ -210,9 +171,10 @@ func (w *window) createWebView() {
 		if w.host != nil {
 			return w.createEmbedded(h)
 		}
-		return comCall(w.b.env, envCreateController, w.hwnd, h)
+		return w.b.createController(storeOf(w.opts.DataStore), w.hwnd, false, h)
 	})
 	if failed(hr) {
+		w.creating = false // no answer comes
 		w.creationFailed(hr)
 	}
 }
@@ -232,6 +194,15 @@ func (w *window) creationFailed(hr uintptr) {
 		hwnd = w.host.surface.hwnd // which asks again for its web views
 	}
 	procSetTimer.Call(hwnd, timerWebView, uintptr(backoff(w.webViewFails-1)/time.Millisecond), 0)
+}
+
+// asksAgain reports whether the timer of a surface, which asks again for
+// each of its web views, is to ask for w's: one without a controller that
+// has not failed for good, unless WebView2 has yet to answer about it, as
+// a web view made after another's creation failed. Asked for twice, it
+// got two controllers, the first never closed.
+func (w *window) asksAgain() bool {
+	return w.controller == 0 && w.webViewErr == nil && !w.creating
 }
 
 func (w *window) setUp(controller uintptr) {
@@ -255,13 +226,38 @@ func (w *window) setUp(controller uintptr) {
 		release(s3)
 	}
 	comCall(s, setPutAreDefaultContextMenusEnabled, 1)
-	comCall(s, setPutIsZoomControlEnabled, 1)
+	// Ctrl+wheel zooms the page, and so do Ctrl+Plus and Ctrl+Minus
+	// where the browser's keys are on, only if it asks: WKWebView and
+	// WebKitGTK have no such zoom. SetZoom zooms either way.
+	comCall(s, setPutIsZoomControlEnabled, boolArg(o.ZoomControl))
+	// WebView2 has a touchscreen's pinch zoom and swipe navigation on:
+	// they are off unless the page asks, as in WKWebView.
+	if s5 := queryInterface(s, &iidICoreWebView2Settings5); s5 != 0 {
+		comCall(s5, set5PutIsPinchZoomEnabled, boolArg(o.PinchZoom))
+		release(s5)
+	}
+	if s6 := queryInterface(s, &iidICoreWebView2Settings6); s6 != 0 {
+		comCall(s6, set6PutIsSwipeNavigationEnabled, boolArg(o.SwipeNavigation))
+		release(s6)
+	}
+	// WebView2 saves what is typed into fields and suggests it later.
+	// WKWebView and WebKitGTK keep no form history, so this is off. The
+	// value lives on the profile, and every web view of a session shares
+	// it. A runtime without Settings4 keeps its own behavior. Password
+	// autosave stays at WebView2's default, which is off.
+	if s4 := queryInterface(s, &iidICoreWebView2Settings4); s4 != 0 {
+		comCall(s4, set4PutIsGeneralAutofillEnabled, 0)
+		release(s4)
+	}
 	if o.UserAgent != "" || o.UserAgentSuffix != "" {
 		w.setUpUserAgent()
 	}
 	w.applyWebViewBackground()
 
 	w.addUserScripts()
+	if w.host != nil {
+		forwardKeys(w)
+	}
 
 	// The add methods write a registration token. Its address is taken in
 	// each call (go:uintptrescapes), as a uintptr saved earlier goes stale
@@ -290,11 +286,30 @@ func (w *window) setUp(controller uintptr) {
 	})
 	add(wvAddNewWindowRequested, w.newWindowRequested)
 	add(wvAddPermissionRequested, w.permissionRequested)
+	w.addAuthHandlers()
+	w.addContextMenuHandler()
 	if wv4 := queryInterface(w.webview, &iidICoreWebView2_4); wv4 != 0 {
 		withHandler(w.downloadStarting, func(h uintptr) uintptr { return comCall(wv4, wv4AddDownloadStarting, h, uintptr(unsafe.Pointer(&tok))) })
 		release(wv4)
 	}
+	if wv8 := queryInterface(w.webview, &iidICoreWebView2_8); wv8 != 0 {
+		withHandler(func(_, _ uintptr) { w.h.AudibleChanged(w.IsAudible()) }, func(h uintptr) uintptr {
+			return comCall(wv8, wv8AddIsDocumentPlayingAudioChanged, h, uintptr(unsafe.Pointer(&tok)))
+		})
+		withHandler(func(_, _ uintptr) { w.mutedChanged() }, func(h uintptr) uintptr {
+			return comCall(wv8, wv8AddIsMutedChanged, h, uintptr(unsafe.Pointer(&tok)))
+		})
+		release(wv8)
+		if w.muted { // muted before the web view was made
+			w.SetAudioMuted(true)
+		}
+	}
 	add(wvAddWindowCloseRequested, func(_, _ uintptr) { w.h.ClosedByPage() })
+	// An element the page makes full screen covers only the web view, so
+	// the window showing it goes full screen too, as WKWebView makes macOS
+	// do; the page leaving its full screen (Escape, exitFullscreen) takes
+	// the window out again (pageFullScreenChanged).
+	add(wvAddContainsFullScreenElementChanged, func(_, _ uintptr) { w.pageFullScreenChanged() })
 	add(wvAddProcessFailed, func(_, args uintptr) {
 		var kind int32
 		comCall(args, procFailedGetKind, uintptr(unsafe.Pointer(&kind)))
@@ -310,7 +325,7 @@ func (w *window) setUp(controller uintptr) {
 	add(wvAddWebResourceRequested, w.resourceRequested)
 	for _, scheme := range o.Schemes {
 		w.addFilter("http://" + scheme + ".localhost/*")
-		w.addFilter("http://*." + scheme + ".localhost/*")
+		w.addFilter("http://*." + scheme + ".localhost/*") // its other hosts
 	}
 	w.filterAllRequests()
 	if o.Untrusted {
@@ -323,6 +338,12 @@ func (w *window) setUp(controller uintptr) {
 	withHandler(w.acceleratorKeyPressed, func(h uintptr) uintptr {
 		return comCall(controller, ctlAddAcceleratorKeyPressed, h, uintptr(unsafe.Pointer(&tok)))
 	})
+	// Zoom reports the user's zoom too, and WebView2's own, which keeps
+	// one per site, as the page navigates. It runs for no put_ZoomFactor,
+	// so not for SetZoom's.
+	withHandler(func(_, _ uintptr) { w.zoomFactorChanged() }, func(h uintptr) uintptr {
+		return comCall(controller, ctlAddZoomFactorChanged, h, uintptr(unsafe.Pointer(&tok)))
+	})
 
 	if w.host != nil {
 		w.placeEmbedded()
@@ -333,9 +354,8 @@ func (w *window) setUp(controller uintptr) {
 		comCall(controller, ctlPutIsVisible, 1)
 		w.resizeWebView()
 	}
-	if w.caption != nil {
-		w.caption.layout() // above the webview's window
-	}
+	w.layoutControls() // above the webview's window
+	w.syncWebViewEnabled()
 	if o.Zoom > 0 && o.Zoom != 1 {
 		w.SetZoom(o.Zoom)
 	}
@@ -356,7 +376,7 @@ func (w *window) becomeReady() {
 		return
 	}
 	w.ready = true
-	w.b.closeCookieView()
+	w.b.closeCookieView(w.b.cookiesOf(w.opts.DataStore))
 	pending := w.pending
 	w.pending = nil
 	for i, c := range pending {
@@ -370,8 +390,27 @@ func (w *window) becomeReady() {
 	}
 }
 
+// addFilter makes WebView2 raise WebResourceRequested for the requests
+// whose URL matches pattern, of every resource context, from the page's
+// frames, those of other origins among them (#1912): an iframe of a custom
+// scheme's other host loads its scripts, styles and fetches through the
+// scheme. Runtimes without ICoreWebView2_22 only have the older filter,
+// which reaches the main frame and its same-origin iframes alone.
+//
+// Service and shared workers are left out, as with the older filter: their
+// requests reach every web view of the profile that filters them, so each
+// window would answer them, and apply its content rules to them.
 func (w *window) addFilter(pattern string) {
-	comCall(w.webview, wvAddWebResourceRequestedFilter, uintptr(unsafe.Pointer(u16(pattern))), 0) // COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL
+	const contextAll = 0 // COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL
+	uri := u16(pattern)
+	if wv22 := queryInterface(w.webview, &iidICoreWebView2_22); wv22 != 0 {
+		hr := comCall(wv22, wv22AddWebResourceRequestedFilterWithRequestSourceKinds, uintptr(unsafe.Pointer(uri)), contextAll, requestSourceDocument)
+		release(wv22)
+		if !failed(hr) {
+			return
+		}
+	}
+	comCall(w.webview, wvAddWebResourceRequestedFilter, uintptr(unsafe.Pointer(uri)), contextAll)
 }
 
 func (w *window) resizeWebView() {
@@ -386,6 +425,39 @@ func (w *window) resizeWebView() {
 func (w *window) focusWebView() {
 	if w.controller != 0 {
 		comCall(w.controller, ctlMoveFocus, 0) // COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC
+	}
+}
+
+// pageFullScreenChanged takes the page's own full screen (an element
+// fullscreened by requestFullscreen, a video's button among them) to the
+// window showing the web view: to its own, or to its host's, for a web
+// view in native UI, which is the window whose whole client area the page
+// should then cover, as WKWebView promotes its window on macOS. The page
+// leaving its full screen takes the window out, unless the app had asked
+// for that full screen itself (setFullScreen).
+func (w *window) pageFullScreenChanged() {
+	if w.closed || w.webview == 0 {
+		return
+	}
+	var on int32
+	comCall(w.webview, wvGetContainsFullScreenElement, uintptr(unsafe.Pointer(&on)))
+	w.pageFull = on != 0
+	toplevel := w
+	for toplevel.host != nil {
+		toplevel = toplevel.host
+	}
+	toplevel.setFullScreen(w.pageFull, false)
+}
+
+// leavePageFullScreen takes the window's page and the pages shown in its
+// surface out of their own full screens: a window coming out of full
+// screen leaves the page's element out of it too, as WebKit's windows do
+// on macOS.
+func (w *window) leavePageFullScreen() {
+	for _, v := range append([]*window{w}, w.webViews...) {
+		if v.pageFull && !v.closed && v.webview != 0 {
+			v.Eval("if (document.fullscreenElement) document.exitFullscreen().catch(function () {});")
+		}
 	}
 }
 
@@ -457,8 +529,13 @@ func (w *window) navigationCompleted(_, args uintptr) {
 	var ok int32
 	comCall(args, navCompletedGetIsSuccess, uintptr(unsafe.Pointer(&ok)))
 	if ok != 0 {
-		if zoomByScript && w.zoom != 1 {
-			putZoom(w, w.zoom) // a new document starts unzoomed
+		if w.reloadAdopted {
+			w.reloadAdopted = false
+			comCall(w.webview, wvReload)
+			return
+		}
+		if zoomByScript && w.zoom != cmp.Or(w.userZoom, 1) {
+			putZoom(w, w.zoom) // a new document starts without CSS zoom
 		}
 		w.h.LoadFinished()
 		return
@@ -472,19 +549,20 @@ func (w *window) navigationCompleted(_, args uintptr) {
 }
 
 // downloadStarting asks where to save a download, instead of WebView2's own
-// download UI, and reports when it ended. What custom schemes serve comes
-// from the app itself, so it is downloaded from there.
+// download UI, keeps its operation for ControlDownload, and reports when
+// it ended. What custom schemes serve comes from the app itself, so
+// it is downloaded from there.
 func (w *window) downloadStarting(_, args uintptr) {
 	var op uintptr
 	if failed(comCall(args, dlStartGetOperation, uintptr(unsafe.Pointer(&op)))) || op == 0 {
 		return
 	}
-	defer release(op)
 	var p uintptr
 	comCall(op, dlOpGetURI, uintptr(unsafe.Pointer(&p)))
 	uri := takeWstr(p)
 	if app := w.appURL(uri); app != uri {
 		comCall(args, dlStartPutCancel, 1)
+		release(op)
 		w.h.SchemeDownload(app)
 		return
 	}
@@ -493,22 +571,41 @@ func (w *window) downloadStarting(_, args uintptr) {
 	comCall(args, dlStartPutHandled, 1) // no download UI of WebView2
 	if path == "" {
 		comCall(args, dlStartPutCancel, 1)
+		release(op)
 		return
 	}
 	os.Remove(path) // a file there is replaced
 	comCall(args, dlStartPutResultFilePath, uintptr(unsafe.Pointer(u16(path))))
+	// Once the app controls downloads, the window keeps their operations,
+	// which owns op's reference.
+	kept := keptDownloads.keep != nil
+	if kept {
+		keptDownloads.keep(w, uri, path, op)
+	}
 	var tok int64
 	withHandler(func(sender, _ uintptr) {
 		var state, reason int32
+		var err error
 		comCall(sender, dlOpGetState, uintptr(unsafe.Pointer(&state)))
 		switch state {
 		case 1: // interrupted
 			comCall(sender, dlOpGetInterruptReason, uintptr(unsafe.Pointer(&reason)))
-			w.h.DownloadFinished(uri, path, fmt.Errorf("mygo: download interrupted (reason %d)", reason))
+			if reason == dlInterruptUserPaused {
+				return // Pause puts it here; Resume continues it
+			}
+			err = fmt.Errorf("mygo: download interrupted (reason %d)", reason)
 		case 2: // completed
-			w.h.DownloadFinished(uri, path, nil)
+		default:
+			return
 		}
+		if kept {
+			keptDownloads.forget(w, op)
+		}
+		w.h.DownloadFinished(uri, path, err)
 	}, func(h uintptr) uintptr { return comCall(op, dlOpAddStateChanged, h, uintptr(unsafe.Pointer(&tok))) })
+	if !kept {
+		release(op)
+	}
 }
 
 // permissionRequested decides camera, microphone, location and notification
@@ -586,7 +683,10 @@ func (w *window) newWindowRequested(_, args uintptr) {
 	comCall(args, newWinPutHandled, 1)
 	var p uintptr
 	comCall(args, newWinGetURI, uintptr(unsafe.Pointer(&p)))
-	req := platform.NewWindowRequest{URL: w.appURL(takeWstr(p))}
+	raw := takeWstr(p)
+	var user int32
+	comCall(args, newWinGetIsUserInitiated, uintptr(unsafe.Pointer(&user)))
+	req := platform.NewWindowRequest{URL: w.appURL(raw), UserInitiated: user != 0}
 	var features uintptr
 	if comCall(args, newWinGetWindowFeatures, uintptr(unsafe.Pointer(&features))) == sOK && features != 0 {
 		var hasSize, hasPos int32
@@ -607,11 +707,44 @@ func (w *window) newWindowRequested(_, args uintptr) {
 		}
 		release(features)
 	}
-	// The new window loads the page itself, without a relation to its
-	// opener (as on Linux).
-	if child, ok := w.h.NewWindow(req).(*window); ok && child != nil {
-		child.LoadURL(req.URL)
+	child, ok := w.h.NewWindow(req).(*window)
+	if !ok || child == nil {
+		return // denied: window.open returns null
 	}
+	// The child's web view becomes the popup, keeping its relation to the
+	// opener (window.opener, postMessage), as on macOS: WebView2 waits
+	// for it (a deferral) and navigates it itself. It is handed over once
+	// set up, its scripts and handlers in place, and before it navigates;
+	// it shares the opener's environment, as every window does.
+	//
+	// WebView2 can't load a URL of the app's schemes, which window.open
+	// gives it as http://<scheme>.localhost/ (openScript), but a link
+	// still may: the child loads it as an independent page.
+	var deferral uintptr
+	if w.webURL(raw) != raw || failed(comCall(args, newWinGetDeferral, uintptr(unsafe.Pointer(&deferral)))) || deferral == 0 {
+		child.LoadURL(req.URL) // an independent page, as on Linux
+		return
+	}
+	addRef(args)
+	done := func() {
+		comCall(deferral, deferralComplete)
+		release(deferral)
+		release(args)
+	}
+	child.withWebViewOr(func() {
+		if hr := comCall(args, newWinPutNewWindow, child.webview); failed(hr) {
+			log.Print(hresultError("adopting the new window's web view", hr))
+			done()
+			child.LoadURL(req.URL)
+			return
+		}
+		done()
+		// WebView2 drops the chrome.webview messages the first document of
+		// an adopted popup posts once it loaded, so the bridge's calls get
+		// no reply; the popup's next document posts them all. A page of
+		// the app, which uses the bridge, loads again (navigationCompleted).
+		child.reloadAdopted = w.appURL(raw) != raw
+	}, func(error) { done() }) // the child closed, or has no web view
 }
 
 // Accelerator keys reach the webview, not the window: run the menu items
@@ -633,22 +766,16 @@ func (w *window) acceleratorKeyPressed(_, args uintptr) {
 	w.b.menuCommand(cmd, w)
 }
 
-// pageEditRoles are the roles whose keys a page keeps, as in a browser and
-// in native UI: WebView2 cuts, copies and pastes with the page's own events
-// and every format of the clipboard, where editRole pastes text alone.
-var pageEditRoles = map[string]bool{
-	"undo": true, "redo": true, "cut": true, "copy": true, "paste": true,
-	"pasteAndMatchStyle": true, "delete": true, "selectAll": true,
-}
-
 // pageAccelerator returns the menu command a key pressed in a page runs,
-// if any.
+// if any. A page keeps the keys of the edit roles, as in a browser and in
+// native UI: WebView2 cuts, copies and pastes with the page's own events
+// and every format of the clipboard.
 func (w *window) pageAccelerator(key accelKey) (uint16, bool) {
 	cmd, ok := w.accels[key]
 	if !ok {
 		return 0, false
 	}
-	if e := w.b.menus.entries[cmd]; e != nil && pageEditRoles[e.role] && pageEditKey(key) {
+	if e := w.b.menus.entries[cmd]; e != nil && platform.EditCommands[e.role] && pageEditKey(key) {
 		return 0, false
 	}
 	return cmd, true
@@ -680,7 +807,7 @@ func (w *window) LoadURL(raw string) {
 func (w *window) LoadHTML(html, baseURL string) {
 	w.withWebView(func() {
 		w.programmatic = true
-		if baseURL == "" {
+		if !servedAtBase(baseURL) {
 			comCall(w.webview, wvNavigateToString, uintptr(unsafe.Pointer(u16(html))))
 			return
 		}
@@ -694,6 +821,15 @@ func (w *window) LoadHTML(html, baseURL string) {
 		}
 		comCall(w.webview, wvNavigate, uintptr(unsafe.Pointer(u16(target))))
 	})
+}
+
+// servedAtBase reports whether LoadHTML serves its document at baseURL,
+// answering the navigation's request for it. WebView2 requests no about:
+// URL, about:blank among them, so their documents, as those without a base
+// URL, go through NavigateToString, which shows them at about:blank.
+func servedAtBase(baseURL string) bool {
+	scheme, _, _ := strings.Cut(baseURL, ":")
+	return baseURL != "" && !strings.EqualFold(scheme, "about")
 }
 
 func (w *window) LoadFile(path, _ string) {
@@ -748,6 +884,9 @@ func (w *window) addUserScripts() {
 	}
 	if w.hidingScript != "" {
 		scripts = append(scripts[:len(scripts):len(scripts)], platform.UserScript{Source: w.hidingScript, AllFrames: true})
+	}
+	if len(w.opts.Schemes) > 0 {
+		scripts = append(scripts[:len(scripts):len(scripts)], platform.UserScript{Source: w.openScript(), AllFrames: true})
 	}
 	gen := w.scriptGen
 	for _, us := range scripts {
@@ -812,7 +951,7 @@ func (w *window) CallAsyncFunction(body string, cb func(string, error)) {
 	w.withWebViewOr(func() {
 		w.devtools("Runtime.evaluate", string(params), func(result string, err error) {
 			if err != nil {
-				cb("", err)
+				cb("", devtoolsFailure("Runtime.evaluate", result, err))
 				return
 			}
 			var out struct {
@@ -845,7 +984,9 @@ func (w *window) CallAsyncFunction(body string, cb func(string, error)) {
 	}, func(err error) { cb("", err) })
 }
 
-// devtools calls a DevTools protocol method; done may be nil.
+// devtools calls a DevTools protocol method; done may be nil. A method
+// that fails gives done its error with the protocol's answer, if any,
+// which devtoolsFailure reads.
 func (w *window) devtools(method, params string, done func(string, error)) {
 	id := 0
 	if done != nil {
@@ -860,7 +1001,7 @@ func (w *window) devtools(method, params string, done func(string, error)) {
 			return
 		}
 		if failed(hr) {
-			cb("", hresultError(method, hr))
+			cb(wstr(result), hresultError(method, hr))
 			return
 		}
 		cb(wstr(result), nil)
@@ -875,12 +1016,42 @@ func (w *window) devtools(method, params string, done func(string, error)) {
 	}
 }
 
+// devtoolsFailure is the error of method, which failed with err and
+// answer, the protocol's: {"error":{"code":…,"message":…},"id":…}, with
+// its message. An evaluation whose document went away is ErrNavigated:
+// Chromium fails what it waits for then, before the next document
+// commits. The callers that tell apps their errors call it, not devtools,
+// which the default menus' Paste reaches in every app.
+func devtoolsFailure(method, answer string, err error) error {
+	var a any
+	_ = json.Unmarshal([]byte(answer), &a)
+	top, _ := a.(map[string]any)
+	e, _ := top["error"].(map[string]any)
+	code, _ := e["code"].(float64)
+	message, _ := e["message"].(string)
+	switch {
+	case method == "Runtime.evaluate" && code == -32000 && message == "Inspected target navigated or closed":
+		return platform.ErrNavigated
+	case message != "":
+		return fmt.Errorf("%w: %s", err, message)
+	}
+	return err
+}
+
 func (w *window) SetZoom(f float64) {
 	w.zoom = f
 	w.withWebView(func() { putZoom(w, f) })
 }
 
 func (w *window) Zoom() float64 { return w.zoom }
+
+// zoomFactorChanged follows a zoom the user chose, which the controller's
+// ZoomFactorChanged tells of.
+func (w *window) zoomFactorChanged() {
+	if w.userZoomed() {
+		w.h.ZoomChanged()
+	}
+}
 
 // setUpUserAgent applies UserAgent and UserAgentSuffix, which appends to
 // WebView2's own user agent when it is all that is set.
@@ -946,6 +1117,181 @@ func (w *window) UserAgent() string {
 	defer release(s2)
 	return userAgentOf(s2)
 }
+
+// ProcessID returns the browser process of the web view
+// (ICoreWebView2::get_BrowserProcessId), which every web view of the
+// app's environment shares, 0 before the web view is made.
+func (w *window) ProcessID() int {
+	if w.webview == 0 {
+		return 0
+	}
+	var pid uint32
+	if r := comCall(w.webview, wvGetBrowserProcessId, uintptr(unsafe.Pointer(&pid))); failed(r) {
+		return 0
+	}
+	return int(pid)
+}
+
+// GPUProcessID returns the GPU process of the web view's environment,
+// which its web views share, from ICoreWebView2Environment8's
+// GetProcessInfos; 0 before the web view is made, on runtimes older than
+// it, and while the environment runs no GPU process.
+func (w *window) GPUProcessID() int {
+	if w.webview == 0 {
+		return 0
+	}
+	env8 := queryInterface(w.b.env, &iidICoreWebView2Environment8)
+	if env8 == 0 {
+		return 0
+	}
+	defer release(env8)
+	var infos uintptr
+	if failed(comCall(env8, env8GetProcessInfos, uintptr(unsafe.Pointer(&infos)))) || infos == 0 {
+		return 0
+	}
+	defer release(infos)
+	var n uint32
+	if failed(comCall(infos, procInfosGetCount, uintptr(unsafe.Pointer(&n)))) {
+		return 0
+	}
+	for i := range n {
+		var info uintptr
+		if failed(comCall(infos, procInfosGetValueAtIndex, uintptr(i), uintptr(unsafe.Pointer(&info)))) || info == 0 {
+			continue
+		}
+		var kind, pid int32
+		ok := !failed(comCall(info, procInfoGetKind, uintptr(unsafe.Pointer(&kind)))) && kind == processKindGPU &&
+			!failed(comCall(info, procInfoGetProcessId, uintptr(unsafe.Pointer(&pid))))
+		release(info)
+		if ok {
+			return int(pid)
+		}
+	}
+	return 0
+}
+
+// webView8 returns the web view's ICoreWebView2_8, which the caller
+// releases, or 0 before the web view is made and on runtimes older than
+// it.
+func (w *window) webView8() uintptr {
+	return queryInterface(w.webview, &iidICoreWebView2_8)
+}
+
+// getBool8 returns a BOOL property of ICoreWebView2_8, false without it.
+func (w *window) getBool8(index int) bool {
+	wv8 := w.webView8()
+	if wv8 == 0 {
+		return false
+	}
+	defer release(wv8)
+	var v int32
+	if failed(comCall(wv8, index, uintptr(unsafe.Pointer(&v)))) {
+		return false
+	}
+	return v != 0
+}
+
+// IsAudible returns ICoreWebView2_8's IsDocumentPlayingAudio, which
+// IsDocumentPlayingAudioChanged (setUp) tells the changes of.
+func (w *window) IsAudible() bool { return w.getBool8(wv8GetIsDocumentPlayingAudio) }
+
+// SetAudioMuted puts ICoreWebView2_8's IsMuted, or keeps it for setUp
+// until the web view is made. A runtime older than ICoreWebView2_8 can't
+// mute.
+//
+// WebView2 may lose a put that follows another before IsMutedChanged told
+// the first, or apply them out of order, and the page then plays muted or
+// stays silent unmuted. So one put is in flight at a time: w.muted is the
+// state wanted, and mutedChanged puts it again once the runtime told its
+// change, if it differs. A put whose IsMutedChanged never comes (none
+// does for no change) holds the next one back for mutePutTimeout only.
+func (w *window) SetAudioMuted(v bool) {
+	w.muted = v
+	if w.mutePut.IsZero() || time.Since(w.mutePut) >= mutePutTimeout {
+		w.putMuted()
+	}
+}
+
+// mutePutTimeout is how long a put of IsMuted holds the next back while
+// its IsMutedChanged doesn't come.
+const mutePutTimeout = time.Second
+
+// putMuted puts w.muted, and holds the next put back until IsMutedChanged
+// tells this one landed when it changes what the web view reports. A put
+// of what it reports already changes nothing, and none comes for it.
+func (w *window) putMuted() {
+	w.mutePut = time.Time{}
+	wv8 := w.webView8()
+	if wv8 == 0 {
+		return
+	}
+	defer release(wv8)
+	var cur int32
+	if failed(comCall(wv8, wv8GetIsMuted, uintptr(unsafe.Pointer(&cur)))) || (cur != 0) != w.muted {
+		w.mutePut = time.Now()
+	}
+	comCall(wv8, wv8PutIsMuted, boolArg(w.muted))
+}
+
+// mutedChanged runs on IsMutedChanged: the put in flight landed, and the
+// state wanted since is put if the web view reports another.
+func (w *window) mutedChanged() {
+	w.mutePut = time.Time{}
+	if wv8 := w.webView8(); wv8 != 0 {
+		var cur int32
+		bad := failed(comCall(wv8, wv8GetIsMuted, uintptr(unsafe.Pointer(&cur))))
+		release(wv8)
+		if bad || (cur != 0) != w.muted {
+			w.putMuted()
+		}
+	}
+}
+
+// IsAudioMuted returns ICoreWebView2_8's IsMuted, or what SetAudioMuted
+// keeps until the web view is made, unless it never will be.
+func (w *window) IsAudioMuted() bool {
+	if w.webview == 0 {
+		return w.muted && w.webViewErr == nil
+	}
+	return w.getBool8(wv8GetIsMuted)
+}
+
+// CaptureState is always CaptureNone: WebView2 tells nothing of a page's
+// capture of the camera, the microphone or the display.
+func (w *window) CaptureState(platform.CaptureKind) platform.CaptureState {
+	return platform.CaptureNone
+}
+
+// SetCaptureState does nothing: WebView2 can't mute or stop a page's
+// capture.
+func (w *window) SetCaptureState(platform.CaptureKind, platform.CaptureState) {}
+
+// TogglePictureInPicture runs platform.TogglePictureInPicture through the
+// DevTools protocol as a user's gesture, which
+// requestPictureInPicture() needs.
+func (w *window) TogglePictureInPicture() {
+	params, _ := json.Marshal(map[string]any{"expression": platform.TogglePictureInPicture, "userGesture": true})
+	w.withWebView(func() { w.devtools("Runtime.evaluate", string(params), nil) })
+}
+
+// PictureInPictureActive asks the page for its
+// document.pictureInPictureElement; false before the web view is made.
+func (w *window) PictureInPictureActive(cb func(bool)) {
+	if !w.ready || w.closed {
+		cb(false)
+		return
+	}
+	w.CallAsyncFunction(platform.PictureInPictureActive, func(s string, err error) {
+		cb(err == nil && s == "true")
+	})
+}
+
+// SessionState is nil: WebView2 has no API for the back/forward list,
+// so the core keeps the page's URL alone.
+func (w *window) SessionState() []byte { return nil }
+
+// RestoreSessionState can't, for the core to load the page's URL.
+func (w *window) RestoreSessionState([]byte) bool { return false }
 
 func (w *window) OpenDevTools() {
 	if !w.opts.DevTools {
@@ -1027,7 +1373,7 @@ func (w *window) PrintToPDF(o platform.PDFOptions, cb func([]byte, error)) {
 	w.withWebViewOr(func() {
 		w.devtools("Page.printToPDF", string(params), func(res string, err error) {
 			if err != nil {
-				cb(nil, fmt.Errorf("mygo: printing to PDF: %w", err))
+				cb(nil, fmt.Errorf("mygo: printing to PDF: %w", devtoolsFailure("Page.printToPDF", res, err)))
 				return
 			}
 			var r struct {
@@ -1056,7 +1402,10 @@ func (w *window) resourceRequested(_, args uintptr) {
 	uri := takeWstr(p)
 	var resource int32
 	comCall(args, resReqGetResourceContext, uintptr(unsafe.Pointer(&resource)))
-	const document = 1 // COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT
+	const (
+		document = 1 // COREWEBVIEW2_WEB_RESOURCE_CONTEXT_DOCUMENT
+		media    = 4 // COREWEBVIEW2_WEB_RESOURCE_CONTEXT_MEDIA
+	)
 	if w.contentFilter != nil && w.contentFilter(args, req, uri, resource) {
 		return
 	}
@@ -1076,8 +1425,17 @@ func (w *window) resourceRequested(_, args uintptr) {
 	sreq := &platform.SchemeRequest{Method: takeWstr(p), URL: target, Header: requestHeaders(req)}
 	var content uintptr
 	if comCall(req, reqGetContent, uintptr(unsafe.Pointer(&content))) == sOK && content != 0 {
-		sreq.Body = io.NopCloser(bytes.NewReader(readStream(content)))
+		sreq.Body = platform.BytesBody(readStream(content))
 		release(content)
+	}
+	if resource == media {
+		// Media elements ask for the rest of the file from a byte on
+		// (bytes=X-): narrowed, a response ends soon, and the element asks
+		// for what follows as it plays.
+		header := http.Header(sreq.Header)
+		if r := header.Get("Range"); r != "" {
+			header.Set("Range", schemestream.ClampRange(r, mediaRange))
+		}
 	}
 	var deferral uintptr
 	if comCall(args, resReqGetDeferral, uintptr(unsafe.Pointer(&deferral))) != sOK {
@@ -1086,7 +1444,13 @@ func (w *window) resourceRequested(_, args uintptr) {
 	addRef(args)
 	ctx, cancel := context.WithCancel(context.Background())
 	sreq.Context = ctx
-	sreq.Responder = &schemeResponse{w: w, args: args, deferral: deferral, cancel: cancel, url: target, document: resource == document}
+	r := &schemeResponse{w: w, args: args, deferral: deferral, cancel: cancel, url: target, document: resource == document}
+	r.pipe = schemestream.NewPipe(streamLimit, func() { w.b.post(r.handover) })
+	if w.schemes == nil {
+		w.schemes = map[*schemeResponse]struct{}{}
+	}
+	w.schemes[r] = struct{}{}
+	sreq.Responder = r
 	w.h.SchemeRequest(sreq)
 }
 
@@ -1132,13 +1496,17 @@ func requestHeaders(req uintptr) http.Header {
 // respond answers a WebResourceRequested event; deferral is 0 for a
 // synchronous answer.
 func (w *window) respond(args, deferral uintptr, status int, header http.Header, body []byte) {
+	w.respondStream(args, deferral, status, header, memStream(body))
+}
+
+// respondStream answers with the body stream, and releases it.
+func (w *window) respondStream(args, deferral uintptr, status int, header http.Header, stream uintptr) {
 	var raw strings.Builder
 	for k, vs := range header {
 		for _, v := range vs {
 			raw.WriteString(k + ": " + v + "\r\n")
 		}
 	}
-	stream := memStream(body)
 	var resp uintptr
 	hr := comCall(w.b.env, envCreateWebResourceResponse, stream, uintptr(status),
 		uintptr(unsafe.Pointer(u16(http.StatusText(status)))), uintptr(unsafe.Pointer(u16(raw.String()))), uintptr(unsafe.Pointer(&resp)))
@@ -1152,7 +1520,31 @@ func (w *window) respond(args, deferral uintptr, status int, header http.Header,
 	}
 }
 
-// schemeResponse buffers a response: WebView2 wants it whole.
+const (
+	// streamLimit is how much of a response's body MyGo holds for
+	// WebView2: the handler's writes, the shared layer's chunks
+	// (protocol.go), wait once this much was not read.
+	streamLimit = 1 << 20
+	// mediaRange is the most a media element gets for a range it left
+	// open (bytes=X-).
+	mediaRange = 4 << 20
+)
+
+// schemeResponse answers a custom scheme request. The handler's goroutine
+// writes the body into a pipe (WriteBody). A body that ends before it
+// fills the pipe (streamLimit) is answered whole at Finish, as WebView2's
+// documentation asks: a response's content is all there when the
+// deferral completes. A larger one is answered as the pipe fills, with a
+// stream that reads the pipe as the handler writes it (bodyStream): MyGo
+// holds at most about streamLimit of it, and the handler waits while
+// WebView2 is behind. WebView2 reads the streams of all responses on one
+// thread (MicrosoftEdge/WebView2Feedback#3519), and a Read waiting for a
+// handler holds the others back: answering only once that much was
+// written keeps a handler that is slow to start from doing so.
+//
+// The request's context is canceled once the response is answered whole,
+// once WebView2 releases the stream of a streaming one, and when the
+// window closes.
 type schemeResponse struct {
 	w        *window
 	args     uintptr
@@ -1162,15 +1554,76 @@ type schemeResponse struct {
 	document bool // a page loads, rather than a resource of one
 	status   int
 	header   http.Header
-	body     bytes.Buffer
-	done     bool
+	pipe     *schemestream.Pipe
+	// answered is set once WebView2 has its answer and the deferral is
+	// complete; streaming when that answer is the pipe's stream; done
+	// once the handler is done with the response (Finish, Fail) or the
+	// window closed.
+	answered, streaming, done bool
 }
 
 func (r *schemeResponse) Respond(status int, header map[string][]string) {
+	if r.done || r.answered {
+		return
+	}
 	r.status, r.header = status, header
+	if r.w.closed {
+		r.abort(errDestroyed)
+		return
+	}
+	if r.document && status < 300 && isDownload(r.header) {
+		// WebView2 does not download what it gets from here: the page
+		// stays, and the app serves the URL again into a download.
+		r.answer(http.StatusNoContent, nil, nil)
+		r.pipe.Release() // the handler's writes fail: nothing reads them
+		r.w.h.SchemeDownload(r.url)
+	}
 }
 
-func (r *schemeResponse) Write(p []byte) { r.body.Write(p) }
+// Write is not used: the body goes through WriteBody.
+func (r *schemeResponse) Write([]byte) {}
+
+// WriteBody writes to the pipe, waiting while it is full. It fails once
+// WebView2 no longer reads the response.
+func (r *schemeResponse) WriteBody(p []byte) error { return r.pipe.Write(p) }
+
+// handover answers with the stream of the pipe, which the handler filled
+// (the pipe's onFull, posted to the main thread).
+func (r *schemeResponse) handover() {
+	if r.answered || r.done {
+		return
+	}
+	if r.w.closed {
+		r.abort(errDestroyed)
+		return
+	}
+	if r.status == 0 {
+		r.status = http.StatusOK
+	}
+	r.answered, r.streaming = true, true
+	size := int64(-1)
+	if n, err := strconv.ParseInt(r.header.Get("Content-Length"), 10, 64); err == nil && n >= 0 {
+		size = n
+	}
+	// The stream cancels the context once WebView2 releases it.
+	r.w.respondStream(r.args, r.deferral, r.status, r.header, newBodyStream(r.pipe, size, r.cancel))
+	release(r.deferral)
+	release(r.args)
+}
+
+// answer answers with a body held whole, and cancels the context. With
+// status 0, it only completes the deferral: WebView2 gets no response.
+func (r *schemeResponse) answer(status int, header http.Header, body []byte) {
+	r.answered = true
+	if !r.w.closed && status != 0 {
+		r.w.respond(r.args, r.deferral, status, header, body)
+	} else {
+		comCall(r.deferral, deferralComplete)
+	}
+	release(r.deferral)
+	release(r.args)
+	r.cancel()
+}
 
 // isDownload reports whether a page response is a file to save: an
 // attachment, or plain bytes.
@@ -1183,41 +1636,79 @@ func (r *schemeResponse) Finish() {
 	if r.done {
 		return
 	}
-	r.done = true
+	r.end()
+	r.pipe.Close() // a streaming body ends after what the pipe holds
+	if r.answered {
+		return
+	}
 	if r.status == 0 {
 		r.status = http.StatusOK
 	}
-	if r.document && r.status < 300 && isDownload(r.header) && !r.w.closed {
-		// WebView2 does not download what it gets from here: the page
-		// stays, and the app serves the URL again into a download.
-		r.w.respond(r.args, r.deferral, http.StatusNoContent, nil, nil)
-		r.w.h.SchemeDownload(r.url)
-		r.release()
-		return
-	}
-	if !r.w.closed {
-		r.w.respond(r.args, r.deferral, r.status, r.header, r.body.Bytes())
-	} else {
-		comCall(r.deferral, deferralComplete)
-	}
-	r.release()
+	r.answer(r.status, r.header, r.pipe.Take())
+	r.pipe.Release()
 }
 
 func (r *schemeResponse) Fail(err error) {
 	if r.done {
 		return
 	}
-	r.done = true
-	if !r.w.closed {
-		r.w.respond(r.args, r.deferral, http.StatusBadGateway, http.Header{"Content-Type": {"text/plain; charset=utf-8"}}, []byte(err.Error()))
-	} else {
-		comCall(r.deferral, deferralComplete)
+	r.end()
+	switch {
+	case r.streaming:
+		r.pipe.Fail(err) // WebView2's reads fail once they took what came before
+	case !r.answered:
+		r.answer(http.StatusBadGateway, http.Header{"Content-Type": {"text/plain; charset=utf-8"}}, []byte(err.Error()))
+		r.pipe.Release()
 	}
-	r.release()
 }
 
-func (r *schemeResponse) release() {
+// abort ends a response whose handler still runs as its window closes:
+// the handler's writes fail and its context is canceled.
+func (r *schemeResponse) abort(err error) {
+	if r.done {
+		return
+	}
+	r.end()
+	switch {
+	case r.streaming:
+		r.pipe.Fail(err)
+	case !r.answered:
+		r.answer(0, nil, nil)
+	}
+	r.pipe.Release()
 	r.cancel()
-	release(r.deferral)
-	release(r.args)
+}
+
+// end records that the handler is done with the response.
+func (r *schemeResponse) end() {
+	r.done = true
+	delete(r.w.schemes, r)
+}
+
+// abortSchemes ends the responses whose handlers still run.
+func (w *window) abortSchemes(err error) {
+	for r := range w.schemes {
+		r.abort(err)
+	}
+}
+
+// openScript makes window.open give WebView2 the URLs of the app's schemes
+// as the http://[<host>.]<scheme>.localhost/ URLs that serve them (webURL), which
+// the popup can load as it opens, keeping its opener (newWindowRequested).
+func (w *window) openScript() string {
+	schemes, _ := json.Marshal(w.opts.Schemes)
+	return `(() => {
+	const schemes = ` + string(schemes) + `, open = window.open;
+	if (typeof open !== "function") return;
+	window.open = function (url, ...rest) {
+		try {
+			const u = new URL(String(url), location.href), scheme = u.protocol.slice(0, -1);
+			const host = u.hostname.toLowerCase();
+			if (!u.port && !u.username && !u.password && schemes.includes(scheme) && (host === "localhost" || /^(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$/.test(host))) {
+				url = "http://" + (host === "localhost" ? "" : host + ".") + scheme + ".localhost" + u.pathname + u.search + u.hash;
+			}
+		} catch {}
+		return open.call(this, url, ...rest);
+	};
+})();`
 }

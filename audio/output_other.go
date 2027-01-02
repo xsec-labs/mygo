@@ -1,5 +1,7 @@
-//go:build !darwin && !(linux && (amd64 || arm64)) && !(windows && (amd64 || arm64)) && !js
+//go:build !(darwin && !ios) && !(linux && !android && (amd64 || arm64)) && !(windows && (amd64 || arm64)) && !js && !ios && !android
 
 package audio
 
-func openDevice() (device, int, error) { return nil, 0, errUnsupported }
+import "time"
+
+func openDevice(ahead time.Duration) (device, int, error) { return nil, 0, errUnsupported }

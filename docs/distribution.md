@@ -2,8 +2,8 @@
 
 `mygo build` turns a project into apps people install: an app bundle and a
 disk image on macOS, an executable and an installer on Windows, an
-executable, a desktop entry, an archive with its install script and a Debian
-package on Linux.
+executable, a desktop entry, an archive with its install script, Debian
+and RPM packages and a PKGBUILD for Arch Linux on Linux.
 
 ```sh
 bun run build        # mygo build, in a project with a web frontend
@@ -34,7 +34,8 @@ mygo build -platform darwin/universal,windows/amd64,windows/arm64,linux/amd64,li
 `darwin/universal` combines arm64 and amd64 in one app. MyGo needs no cgo,
 so any machine compiles for every platform. Some steps need the tools of a
 platform, and are skipped with a note elsewhere: macOS apps are signed and
-put in disk images on macOS only, and Windows installers are made on other
+put in disk images on macOS only, unless a command of yours
+[signs them](#signing-off-a-mac), and Windows installers are made on other
 systems only where [NSIS](#the-installer) is installed.
 
 The CLI defaults to `CGO_ENABLED=0`. If an app's dependencies need cgo,
@@ -44,12 +45,13 @@ when cross-compiling, set `CC` to a suitable cross compiler.
 
 | Platform | In `build/<os>-<arch>/` |
 |---|---|
-| macOS | `My App.app`, signed, and `My App 0.1.0 arm64.dmg` (`My App 0.1.0.dmg` for `darwin/universal`) |
-| Windows | `My App.exe`, the files of the app, and the installer `My App Setup 0.1.0 amd64.exe` |
-| Linux | `my-app`, `my-app.desktop`, `my-app.png`, `my-app.xml` for the file types the app defines, the files of the app, their archive `my-app-0.1.0-linux-amd64.tar.gz` with [`install.sh`](#the-install-script), and the Debian package `my-app_0.1.0_amd64.deb` |
+| macOS | `My App.app`, signed, and `my-app-0.1.0-arm64.dmg` (`my-app-0.1.0.dmg` for `darwin/universal`), with [updates](updates.md) also `install.sh` |
+| Windows | `My App.exe`, the files of the app, and the installer `my-app-setup-0.1.0-amd64.exe`, with [updates](updates.md) also [`install.ps1`](#install-scripts-for-macos-and-windows) |
+| Linux | `my-app`, `my-app.desktop`, `my-app.png`, `my-app.xml` for the file types the app defines, the files of the app, their archive `my-app-0.1.0-linux-amd64.tar.gz` with [`install.sh`](#the-install-script), and the packages of [`linux.formats`](#linux), by default all three: the Debian package `my-app_0.1.0_amd64.deb`, the RPM package `my-app-0.1.0-1.x86_64.rpm`, and a [`PKGBUILD`](#arch-linux) with the icons it installs, `my-app-256x256.png` and `my-app-512x512.png` |
 
 Other flags: `-debug` keeps development features such as the inspector,
-`-skip-dmg` and `-skip-notarize` skip those steps, `-sign` overrides the
+`-skip-dmg`, `-skip-notarize` and `-skip-installer` (the Windows
+installer) skip those steps, `-sign` overrides the
 signing identity of macOS, and `-o` the output directory. See
 [the CLI](cli.md#mygo-build).
 
@@ -89,6 +91,11 @@ compiles with `actool` from Xcode 26 or later, with the `.icns` that
 the compilation fails, skips the `.icon` with a message, and the app keeps
 the PNG's `.icns`. `mygo dev` shows the `.icns`.
 
+`macos.icon` can also be an `.icns` of your own, which the app gets in place
+of the one rendered from the PNG: for an icon drawn per size, such as a
+closer crop for 16 and 32 points, made with `iconutil` from an `.iconset`.
+`mygo dev` still shows the PNG's.
+
 ```ts
 export default defineConfig({
   macos: { icon: "AppIcon.icon" }, // outside resources, which ship as they are
@@ -113,7 +120,8 @@ This writes `icon/Assets.car`, for `macos: { icon: "icon/Assets.car" }`.
 
 Files the app reads at run time, such as a database seed, a helper binary
 or the images of a tray icon, ship with it. Everything in the `resources`
-directory of the project is copied into the app, as are the files and
+directory of the project is copied into the app, but Go sources and what
+[`resourcesExclude`](#leaving-files-out) leaves out, as are the files and
 directories listed in `resources` in the configuration, under their base names:
 
 ```ts
@@ -132,7 +140,39 @@ seed := filepath.Join(dir, "seed.db")
 ```
 
 `mygo dev` copies them into the development app too, and rebuilds it when
-they change. Hidden files are left out.
+they change. A dotfile inside a resource directory ships: packages read
+such names, as dsh's provider catalog reads
+`dist/providers/data/.manifest.json`. Hidden directories (`.git`, `.cache`)
+are left out, and so are `.DS_Store`, `Thumbs.db` and `desktop.ini`, and
+the top-level entries of `resources` whose names start with a dot, which
+belong to the repository rather than the app. A dotfile you would rather
+not ship, such as a `.env` beside a resource, is left out with
+[`resourcesExclude`](#leaving-files-out).
+
+### Leaving files out
+
+Go source files in `resources` are left out of the apps: builds read
+them, such as a package that embeds the images beside it with
+`//go:embed`, and apps never do. Other files that only the project needs,
+such as design files, are left out with `resourcesExclude`, patterns of
+their paths in `resources`:
+
+```ts
+export default defineConfig({
+  resourcesExclude: ["**/*.psd", "design"],
+});
+```
+
+Each segment of a pattern, between slashes, matches as in Go's
+`path.Match` (`*`, `?`, `[a-z]`), and `**` matches any number of
+directories, none included: `**/*.psd` leaves out every `.psd` file,
+`*.psd` only those at the top of `resources`. A directory that matches is
+left out with what it holds, so `design` and `design/**` both leave out
+`resources/design`. Paths in [platform directories](#platform-resources)
+start with the directory's name, as in `linux-amd64/bin/server.pdb`, which
+`**/*.pdb` matches too. Builds and `mygo dev` leave out the same files.
+The files and directories listed in `resources` ship whole, Go sources
+included.
 
 ### Platform resources
 
@@ -157,9 +197,10 @@ architecture, as in `darwin-arm64` or `windows-amd64`, for one. An app
 ships the platform directories of its target merged with the other
 resources, so the Linux x86-64 app above has `data/seed.db` and its own
 `bin/server`, and nothing of the other platforms. A path that two
-directories would both install fails the build, and so does a directory
-named the way other tools name platforms, such as `darwin-x64` or `macos`,
-which would ship to every platform. The build also notes a target without
+directories would both install fails the build (a dotfile they both
+hold with the same contents, such as a `.gitkeep`, ships once), and so
+does a directory named the way other tools name platforms, such as
+`darwin-x64` or `macos`, which would ship to every platform. The build also notes a target without
 a directory of its own when another architecture of its system has one,
 such as `linux/arm64` next to `linux-amd64`.
 
@@ -285,11 +326,65 @@ Store the credentials of the notary service in the keychain once:
 xcrun notarytool store-credentials notary
 ```
 
-`mygo build` then signs the app with the hardened runtime, submits the disk
-image to the notary service, and staples the ticket to the disk image and
-to the app, which updates ship. `security
+`mygo build` then signs the app with the hardened runtime, submits the app
+to the notary service and staples its ticket to it, then does the same for
+the disk image, which holds the stapled app. Updates ship the stapled app
+too. `security
 find-identity -v -p codesigning` lists your identities, and `mygo doctor`
 counts the Developer IDs.
+
+`codesign` asks for what it lacks in a dialog on the Mac's screen: the
+password of a locked keychain, or leave to use the identity's key. It
+waits for the answer as long as it takes, so a build that nobody watches,
+behind a locked screen, over SSH or in CI, stops there. After 15 seconds
+`mygo build` and `mygo dev` say that `codesign` may be waiting. Where
+nobody can answer, unlock the keychain before the build and let `codesign`
+use the key, as the [workflow for GitHub Actions](github-actions.md) does:
+
+```sh
+security unlock-keychain ~/Library/Keychains/login.keychain-db
+security set-key-partition-list -S apple-tool:,apple: -s ~/Library/Keychains/login.keychain-db
+```
+
+### Signing off a Mac
+
+`codesign` needs macOS: elsewhere `mygo build` leaves the app as the Go
+linker signed it, which no other Mac opens. To ship Mac apps from Linux,
+such as from one CI runner that builds every platform, sign them with a
+command of your own, in which `%1` is the app bundle, for example with
+[rcodesign](https://github.com/indygreg/apple-platform-rs):
+
+```ts
+export default defineConfig({
+  macos: { signCommand: "scripts/sign-macos.sh %1" },
+});
+```
+
+```sh
+#!/bin/sh
+# scripts/sign-macos.sh: sign the app with a Developer ID, then notarize
+# it with an App Store Connect API key and staple the ticket.
+set -e
+rcodesign sign --p12-file "$MACOS_CERTIFICATE_FILE" --p12-password "$MACOS_CERTIFICATE_PASSWORD" \
+  --code-signature-flags runtime "$1"
+rcodesign notary-submit --api-key-path "$APP_STORE_CONNECT_KEY_FILE" --staple "$1"
+```
+
+`mygo build` runs the command, on any system and in place of `codesign`,
+once the bundle holds everything, [provisioning
+profile](#provisioning-profiles) included, and before anything takes it:
+the [update](updates.md) archive, its delta updates and its manifest hold
+the app as the command signed it, and on a Mac the disk image too. A
+command that fails fails the build. The command signs the whole bundle,
+with the code among its resources, and gives it the entitlements it needs:
+`entitlements` and `helperEntitlements` are what `codesign` signs with.
+`signingIdentity` still signs the disk image, which only macOS makes, and
+`mygo dev` still signs with `codesign`.
+
+Without `signCommand`, a build off a Mac that writes updates warns that
+the update holds the unsigned app: installed copies that update to it
+would no longer open, and signing the app after the build leaves the
+update as it was.
 
 ### Info.plist and entitlements
 
@@ -339,8 +434,10 @@ The profile must match the signing certificate, bundle identifier and
 entitlements, including the application and team identifiers. MyGo embeds
 it as supplied; it does not create profiles or derive entitlements from
 them. Apple validates their authorization when the app runs. A profile
-cannot be used with ad-hoc signing (`-sign -`). `dev` signs ad hoc unless
-it is given `-sign` (it does not use `macos.signingIdentity`), and its app's
+cannot be used with ad-hoc signing (`-sign -`). `dev` signs with an Apple
+Development identity, or ad hoc without one, unless it is given `-sign` (it
+does not use `macos.signingIdentity`), and with a profile but no `-sign` ad
+hoc; its app's
 identifier is `<identifier>.dev`, which the app's profile does not
 authorize: leave the profile and the restricted entitlements out of
 development builds with a [computed configuration](configuration.md#computed-configuration),
@@ -364,6 +461,59 @@ Keep profiles out of version control and provide their paths through the
 build environment. See Apple's
 [Inside code signing: provisioning profiles](https://developer.apple.com/documentation/technotes/tn3125-inside-code-signing-provisioning-profiles).
 
+### App extensions
+
+An app extension, as a share extension that puts the app in the Share
+menu of other apps, is a bundle of its own in the app's
+`Contents/PlugIns`. macOS loads an app extension only in the App Sandbox,
+so it has entitlements of its own, which the app need not share. Build it
+apart, with Xcode or a script, sign it with its entitlements (ad hoc is
+enough), and name it in `macos.extensions`:
+
+```ts
+export default defineConfig({
+  identifier: "com.example.app",
+  macos: {
+    signingIdentity: "Developer ID Application: Jane Doe (TEAMID)",
+    extensions: [{ path: "build/ShareExtension.appex" }],
+  },
+});
+```
+
+`mygo build` copies each into `Contents/PlugIns` and signs it before the
+app with `signingIdentity`, with the hardened runtime and a timestamp for
+a Developer ID, keeping the entitlements it was signed with. The app is
+then signed from the inside out, not with `codesign --deep`, which would
+give the extensions the app's entitlements in place of their own. The
+identifier of an extension must start with the app's and a dot, as
+`com.example.app.share`. Build the extension for release: notarization
+refuses the `com.apple.security.get-task-allow` entitlement that Xcode
+gives debug builds, and the extension keeps it. Builds on other systems,
+which sign nothing, read its `Info.plist` only as XML.
+
+`mygo dev` leaves the extensions out, so that the development app never
+adds a second copy of them to the Share menu. Once the built app has run,
+`pluginkit -m -i com.example.app.share` shows whether macOS found the
+extension.
+
+### The Mac App Store
+
+App Review may reject an app that uses private API. MyGo reaches a few of
+AppKit's private methods only for options an app sets, so an app for the
+Mac App Store leaves these alone:
+
+- `WindowOptions.CornerRadius` on a titled window, whose corners AppKit
+  draws: MyGo overrides the private `_getCachedWindowCornerRadii`,
+  `_getCachedDefaultWindowCornerRadius` and `_adjustedCornerRadii:` of
+  AppKit's window frame, in classes it defines only when it creates the
+  first titled window with a radius. A frameless window's `CornerRadius`
+  uses public API alone, and an app that gives no titled window a radius
+  defines none of these classes, though the methods' names are in its
+  executable all the same.
+- `Window.SetActiveAppearance(true)`, which keeps a window drawn as active
+  through a private AppKit call (see
+  [size, position and state](windows.md#size-position-and-state)).
+
 ## Windows
 
 The executable carries the icon, the version information and a manifest
@@ -372,8 +522,9 @@ window. A `.syso` file of your own in the main package replaces them.
 
 ### The installer
 
-`mygo build` also makes `My App Setup 1.2.0 amd64.exe`, named for its
-architecture as the disk images are, so that the installers of two
+`mygo build` also makes `my-app-setup-1.2.0-amd64.exe`, named after the
+app's [`slug`](configuration.md#the-app) and its architecture as the disk
+images are, so that the installers of two
 targets, uploaded to one release, keep both. It installs the app for
 the current user in `%LOCALAPPDATA%\Programs\My App`, which needs no
 administrator rights and lets the app [update itself](updates.md), adds a
@@ -402,6 +553,48 @@ uninstall can run again once the app is closed. A file that comes into use
 after the check can still leave part of the data behind. Interactively, a
 message box says so.
 
+In a folder the user chose that holds other files, as `D:\Tools`, the
+installer makes a folder for the app, `D:\Tools\My App`, since the
+uninstaller removes the app's folder with everything in it.
+
+The shortcuts, the entry in Settings > Apps and the installer's title
+show the app's `name`, or
+[`windows.displayName`](configuration.md#windows) when the executable and
+its folder should keep a plain name, as `weather.exe` in
+`%LOCALAPPDATA%\Programs\weather` for an app that shows as `天气助手`:
+
+```ts
+export default defineConfig({
+  name: "weather",
+  windows: { displayName: "天气助手" },
+});
+```
+
+Characters that file names cannot hold, such as `:` and `?`, become `-`
+in the names of the shortcuts only. The installer of a version that sets
+`displayName` replaces the shortcuts that an earlier version made under
+the name.
+
+[`windows.installDirName`](configuration.md#windows) names the install
+folder alone, for an app that keeps its name everywhere else, as an ASCII
+folder for tools that handle only ASCII paths, such as scripts in the
+console's code page. Here the app installs in
+`%LOCALAPPDATA%\Programs\ZhiLian`, and its executable, shortcuts and entry
+in Settings > Apps are named `智链`:
+
+```ts
+export default defineConfig({
+  name: "智链",
+  windows: { installDirName: "ZhiLian" },
+});
+```
+
+An installed app stays in its folder: the installer of a newer version
+installs in the folder of the installed one, which the user may have
+chosen, as [`install.ps1`](#install-scripts-for-macos-and-windows) and
+[updates](updates.md) do. A new `installDirName` applies to new installs
+only, and to the app once it is uninstalled and installed again.
+
 The installer is made with [NSIS](https://nsis.sourceforge.io). On
 Windows, `mygo build` uses NSIS when it is installed, and otherwise
 downloads it the first time it needs it: the official NSIS 3.13 zip, from
@@ -409,6 +602,107 @@ a copy on MyGo's GitHub releases or else from SourceForge, checked against
 its SHA-256 and kept in `%LOCALAPPDATA%\mygo`. On macOS and
 Linux, install NSIS to make Windows installers (`brew install makensis`,
 `apt install nsis`); without it, `mygo build` skips the installer.
+
+`mygo build -skip-installer` makes no installer, and neither looks for
+NSIS nor downloads it: the build has the app's files to ship as you
+choose, and with [updates](updates.md) the update archive and manifest,
+which apps installed before keep updating from. It writes no `install.ps1`
+either, which runs the installer, so the one-line install needs a release
+that has both.
+
+### Installer hooks
+
+`windows.installerInclude` adds steps of the app's own to the installer:
+an NSIS script, relative to the project's directory, that the installer
+includes after MUI2.nsh and its languages, as electron-builder's `include`
+does. Of the macros it defines, `customInstall` runs at the end of the
+install, once the app's files are in `$INSTDIR`; `customUnInstallBefore`
+runs first in the uninstall, once the app is closed and before the
+uninstaller deletes its shortcuts, registry keys and file associations, e.g.
+to unregister a [package identity](configuration.md#windows) while the
+install is still whole; `customUnInstall` runs in the uninstall, before the
+uninstaller removes `$INSTDIR`; and `customInit`
+runs in `.onInit`, when the installer starts, e.g. to check what the app
+needs before anything is installed. A macro the script does not define is left out, and
+`mygo build` stops when the script does not exist.
+
+```ts
+export default defineConfig({
+  windows: { installerInclude: "build/installer.nsh" },
+});
+```
+
+The script below copies a [helper executable](#helper-executables) that
+the app ships as `resources/windows/bin/helper.exe`, installed as
+`$INSTDIR\bin\helper.exe`, into the user's data directory, and removes it
+on uninstall:
+
+```nsis
+; build/installer.nsh
+!macro customInstall
+  CreateDirectory "$LOCALAPPDATA\My App\bin"
+  CopyFiles /SILENT "$INSTDIR\bin\helper.exe" "$LOCALAPPDATA\My App\bin"
+!macroend
+
+!macro customUnInstall
+  Delete "$LOCALAPPDATA\My App\bin\helper.exe"
+  RMDir "$LOCALAPPDATA\My App\bin"
+!macroend
+```
+
+The macros run in silent installs and uninstalls (`/S`) too, as
+[`install.ps1`](#install-scripts-for-macos-and-windows) runs the installer:
+`IfSilent` tells them apart, and a message box needs `/SD` to answer
+itself. [Updates](updates.md) replace the app's files without the
+installer, so they run none of the macros. Functions that
+`customUnInstall` calls are the uninstaller's, named with `un.`.
+
+The script can also ask the user something in the uninstaller. A
+`customUnPage` macro makes a page of its own, shown before the
+uninstaller's confirm page, which it creates with
+[nsDialogs](https://nsis.sourceforge.io/Docs/nsDialogs/Readme.html), and
+`customUnPageLeave` runs when the user leaves it; without `customUnPage`
+there is no such page. `customUnConfirmShow` and `customUnConfirmLeave` run
+as the confirm page shows and as the user leaves it, as Modern UI's
+`MUI_PAGE_CUSTOMFUNCTION_SHOW` and `_LEAVE` functions do; `Abort` in a
+`Leave` macro keeps the user on the page. A silent uninstall (`/S`) shows no
+pages, so the variables the pages set keep their defaults. The page below
+lets the user remove the data that the app keeps outside its folder,
+unchecked by default, and `customUnInstall` reads the choice:
+
+```nsis
+; build/installer.nsh
+!include "nsDialogs.nsh"
+Var RemoveData
+Var RemoveDataBox
+
+!macro customUnPage
+  !insertmacro MUI_HEADER_TEXT "Uninstall My App" "Choose what to remove."
+  nsDialogs::Create 1018
+  Pop $0
+  ${NSD_CreateCheckbox} 0 0 100% 12u "Also remove my data and settings"
+  Pop $RemoveDataBox
+  nsDialogs::Show
+!macroend
+
+!macro customUnPageLeave
+  ${NSD_GetState} $RemoveDataBox $RemoveData
+!macroend
+
+!macro customUnInstall
+  ${If} $RemoveData == ${BST_CHECKED}
+    RMDir /r "$LOCALAPPDATA\My App"
+  ${EndIf}
+!macroend
+```
+
+The installer installs for the current user without administrator rights,
+so that the app can update itself: the hooks should keep to what the user
+can write, such as `$LOCALAPPDATA` and `HKCU`. The installer already lets
+the user choose the folder, and the uninstaller removes the app's folder,
+keeping the app's data, and the user's
+[start at login](app.md#start-at-login) entry. Signing applies to the installer and its
+uninstaller as it does without hooks.
 
 ### Code signing
 
@@ -440,10 +734,11 @@ export default defineConfig({
 
 ## Linux
 
-`mygo build` writes the executable, named after the app in lower case, a
-desktop entry and the icon, and a Debian package, which installs the app
-in `/opt/my-app` with its desktop entry, icons, URL schemes and file
-types:
+`mygo build` writes the executable, named after the app's
+[`slug`](configuration.md#the-app), which is its name in lower case by
+default, a desktop entry and the icon, and Debian and RPM packages, which
+install the app in `/opt/my-app` with its desktop entry, icons, URL
+schemes and file types:
 
 ```ts
 export default defineConfig({
@@ -451,26 +746,95 @@ export default defineConfig({
     maintainer: "Jane Doe <jane@example.com>",
     comment: "Take notes",
     categories: ["Office"],
-    depends: ["libayatana-appindicator3-1"],
+    depends: {
+      deb: ["libayatana-appindicator3-1"],
+      rpm: ["libayatana-appindicator-gtk3"],
+      arch: ["libayatana-appindicator"],
+    },
     command: "my-app",
   },
 });
 ```
 
-The package depends on GTK 3 and WebKitGTK; `depends` adds more packages.
+The packages depend on GTK 3 and WebKitGTK; `depends` adds more packages
+for each format (`deb`, `rpm` and `arch`), or takes a list of Debian
+packages, as `["libayatana-appindicator3-1"]`, mapped to the Arch Linux and
+RPM packages MyGo knows.
 An app that shows no web page, in a window or a `ui.WebView`, as an app of
 [native UI](native.md), needs GTK alone: `webview: false` leaves WebKitGTK
-out of its package, and out of what `install.sh` and `mygo doctor` (in the
+out of its packages, and out of what `install.sh` and `mygo doctor` (in the
 project) check, as the app never loads it.
 `maintainer` defaults to the `author` of package.json, else the name of
 the app.
-`comment` describes the app in its desktop entry and package, and
+`comment` describes the app in its desktop entry and packages, and
 `categories` places it in application menus (`Utility` by default).
 The app opens from the applications menu. `command` also gives it a
-command, `/usr/bin/my-app` from the package and `~/.local/bin/my-app` from
-[`install.sh`](#the-install-script); without it, neither adds a command,
-which leaves the name to a command-line tool of the same name, such as
-the app's own.
+command, `/usr/bin/my-app` from the packages and `~/.local/bin/my-app` from
+[`install.sh`](#the-install-script), or several, as `["my-app", "ma"]`,
+which adds a short name; without it, neither adds a command, which leaves
+the name to a command-line tool of the same name, such as the app's own.
+
+`formats` chooses the packages a build writes, of `deb`, `rpm` and
+`pkgbuild`, all three by default; a name it does not know is an error.
+The archive with [`install.sh`](#the-install-script) is always written:
+`install.sh` installs and [updates](updates.md) the app from it, and the
+PKGBUILD packages it. `formats: ["deb"]` writes the Debian package and
+the archive, and `formats: []` the archive alone. `SHA256SUMS` and
+`-upload` take only what the build wrote, and the build warns only about
+the `depends` of the packages it writes.
+
+```ts
+export default defineConfig({
+  linux: { formats: ["deb", "rpm"] },
+});
+```
+
+The desktop entry names the window class of the app, `StartupWMClass`,
+as the executable of `command`: an X11 session groups the window with the
+entry and shows its icon in the taskbar, where Wayland matches the same
+name as the app id. Started by a command of another name than its slug, as
+`ma`, the app is the same program: its windows have that class, and its
+pages the data they kept, as `localStorage`.
+
+Keep the slug of a released app. Its Linux files are named after it, and
+an update replaces the files of the same names: one to a version with
+another slug leaves the old executable in place, which the desktop entry
+that `install.sh` registered still runs, and a Debian or RPM package of the
+new slug is another package, installed next to the old one. Choose the
+slug before the first release, as `cloud-music` for `云音乐`, whose own
+would be `yun-yin-le`.
+
+### Arch Linux
+
+Next to the archive, every Linux build also gets a `PKGBUILD`, unless
+[`linux.formats`](#linux) leaves it out, from which
+`makepkg` packages the archive for Arch Linux, checked against its
+SHA-256, and installs it with pacman:
+
+```sh
+cd build/linux-amd64
+makepkg -si
+```
+
+The package installs what the Debian package does: the app in
+`/opt/my-app`, its commands in `/usr/bin`, its desktop entry, icons, URL
+schemes and file types, which pacman's hooks register. The icons are
+the files `my-app-256x256.png` and `my-app-512x512.png` next to it, as
+the archive holds the original. Its fields come from the configuration:
+
+| Field | From |
+|---|---|
+| `pkgname` | the slug |
+| `pkgver` | the version without its hyphen, which a pkgver cannot hold: `1.2.0beta.1` of `1.2.0-beta.1`, which pacman sorts before `1.2.0` as it should (it would sort `1.2.0_beta.1` after it), `1.2.0pre1` of `1.2.0-1`, and `1.2.0_build.5` of `1.2.0+build.5` |
+| `pkgdesc` | `linux.comment`, else the name |
+| `arch` | `x86_64` of amd64, `aarch64` of arm64 |
+| `url` | `homepage` in package.json, else the repository of `updates.github` |
+| `license` | `license` in mygo.json, else in package.json, else `LicenseRef-custom` |
+| `depends` | `gtk3` and, unless `linux.webview` is `false`, `webkit2gtk-4.1`, then `linux.depends.arch`, or when `linux.depends` is a list of Debian packages, the Arch Linux packages of those MyGo knows, as `libnotify` of `libnotify4`; the build warns about a Debian package it knows no Arch Linux package for, and leaves it out |
+
+`-upload` leaves the PKGBUILD out: it packages the archive next to it, and
+every architecture has its own. Copy it, with the icons, next to the
+archive downloaded from the release to package the release.
 
 ### The install script
 
@@ -478,10 +842,12 @@ Every Linux build also gets the app as an archive,
 `my-app-1.2.0-linux-amd64.tar.gz`, and `install.sh`, which installs it for
 the user without root: the app in `~/.local/my-app.app`, where it can
 [update itself](updates.md), its desktop entry, icon, URL schemes and file
-types, and with `linux.command` that command in `~/.local/bin`, unless
-another program is there. With
-[updates](updates.md) configured, it downloads the latest version, which
-the update manifest of the machine names, so one line installs the app:
+types, and with `linux.command` its commands in `~/.local/bin`, each
+unless another program is there; it says to run the app by the first it
+links. With [updates](updates.md) configured, it downloads the latest
+version, which the update manifest of the machine names, and checks its
+size and its Ed25519 signature against `updates.publicKey`, as the app's
+updater does, before installing it, so one line installs the app:
 
 ```sh
 curl -fsSL https://github.com/me/my-app/releases/latest/download/install.sh | sh
@@ -490,6 +856,12 @@ curl -fsSL https://github.com/me/my-app/releases/latest/download/install.sh | sh
 With a [`tagPrefix`](updates.md#set-up) other than `v`, the script of any
 release, such as `…/releases/download/desktop-v1.2.0/install.sh`, installs
 the newest release tagged with the prefix.
+
+It checks the signature with `openssl pkeyutl -rawin`, which OpenSSL 3.0
+and later have (Debian 12, Ubuntu 22.04, Fedora 36, RHEL 9 and later).
+Without it, as with OpenSSL 1.1.1, it downloads nothing and says so; the
+archive can then be downloaded from the release and given to the script,
+which installs an archive it is given, or finds next to it, unchecked.
 
 `-upload` publishes it with the archives; with `updates.url`, publish it
 next to the manifests. Next to the archive of its version, as in
@@ -501,16 +873,74 @@ sh install.sh my-app-1.2.0-linux-amd64.tar.gz
 sh install.sh --uninstall   # keeps the settings and data of the app
 ```
 
-Running it again installs the version it finds over the installed one.
+Running it again installs the version it finds over the installed one; a
+link of a name the app no longer has, other than its slug, stays, as one
+the user made would, until `--uninstall` removes every link to the app in
+`~/.local/bin`.
 The app needs WebKitGTK, which `install.sh` does not install: when the
 system's library cache has none, it says so after installing, with the
 command that installs it on Debian, Ubuntu, Fedora, Arch and openSUSE,
 unless `linux.webview` is `false`.
 When the app updates itself, it registers the desktop entry and file types
 of the new version, so a version that adds URL schemes or file types gets
-them. The Debian package suits people who want the system's package manager to
+them. The Debian and RPM packages suit people who want the system's package manager to
 update the app; `install.sh` suits the others, and is the Linux install
 that updates itself.
+
+### Install scripts for macOS and Windows
+
+With [updates](updates.md), the same `install.sh` installs the app on
+macOS, and Windows builds get `install.ps1`, so one line installs the app
+on each system:
+
+```sh
+curl -fsSL https://github.com/me/my-app/releases/latest/download/install.sh | sh
+```
+
+```powershell
+irm https://github.com/me/my-app/releases/latest/download/install.ps1 | iex
+```
+
+On macOS, `install.sh` downloads the archive that the update manifest of
+the Mac's architecture, else of `darwin-universal`, names (Apple silicon's,
+`darwin-arm64`, also from a shell under Rosetta), checks its size
+and its Ed25519 signature against `updates.publicKey`, as the app's
+updater does (macOS has no tool for Ed25519 signatures, so the script
+hashes with `openssl` and `shasum` and does the arithmetic of the curve in
+JavaScript for Automation), quits the app if it runs, and replaces the
+bundle in `/Applications`, or in `~/Applications` when the user cannot
+write to `/Applications` or the app is already there, then opens it. It
+never asks for root, and an app of the same name with another bundle
+identifier is left alone. `curl` sets no quarantine, so the app opens
+without the prompt of Gatekeeper for downloaded apps.
+`sh install.sh --uninstall` removes the app and keeps its settings and
+data.
+
+`install.ps1` runs in Windows PowerShell 5.1 and PowerShell 7. It
+downloads the installer of the latest version for the PC's architecture
+(`amd64` or `arm64`), checks its SHA-256 against `SHA256SUMS`, quits the
+app if it runs, runs the installer silently (`/S`) in the folder of the
+installed version, and opens the app. The installer uninstalls it as
+usual, from Settings > Apps.
+
+Builds with updates write `SHA256SUMS`, the SHA-256 of the installers,
+archives and scripts in the format of `sha256sum`, to the output
+directory, which `-upload` publishes with them, merging the lines of
+earlier uploads of other platforms: those of the same GitHub release, or
+those of the `SHA256SUMS` that `updates.url` serves for `updates.s3`,
+without the files of earlier versions that the upload replaces. It names
+the files as the build does; GitHub turns the spaces of uploaded names
+into dots, which `install.ps1` follows. With `updates.url` and your own
+server, publish the scripts and `SHA256SUMS` next to the manifests, with
+the lines of every platform's latest files.
+
+`SHA256SUMS` is not signed: it catches a download that is broken or cut
+short, not a release whose files someone replaced. On Windows, sign the
+installer ([code signing](#code-signing)) so that Windows shows who made it.
+
+For testing, `MY_APP_DOWNLOAD_URL` (the [slug](configuration.md#the-app) of the app in capitals) is
+where both scripts download from instead, `MY_APP_INSTALL_DIR` the folder
+of the app on macOS, and `MY_APP_NO_OPEN=1` leaves the app closed.
 
 ## Languages
 
@@ -525,13 +955,22 @@ its source language first, which the system falls back to:
 - Linux: `Name[xx]` and `Comment[xx]` in the desktop entry, by POSIX
   locale (`de`, `zh_CN`, `zh_TW`, `sr@latin`).
 - Windows: the installer is in each of the languages, and picks the
-  system's; NSIS 3 has files of some 60 languages, and a language it has
-  none of stops the build, saying which it has. The file properties have a
-  table of strings per language.
+  one of the user's display language, or else the source language; an
+  app written in Chinese alone (`"i18n": { "source": "zh-Hans" }`) has
+  an installer in Chinese only, but for MyGo's own few texts in it, the
+  messages about the running app, which are in English. The finish
+  page's check box that creates a desktop shortcut is MyGo's string
+  `mygo.desktopShortcut`, in English and
+  [MyGo's own languages](i18n.md#mygos-own-strings); an app translates
+  it to its other languages, or changes it, in its catalogs. NSIS 3
+  has files of some 60 languages, and a language it has none of stops
+  the build, saying which it has. The file properties have a table of
+  strings per language.
 
 The app's name and description in a language are its catalog's
 `mygo.appName` and `mygo.appDescription`; the configuration's `name` and
-`linux.comment` are those of the source language. An app without catalogs
+`linux.comment` are those of the source language, and on Windows
+`windows.displayName` in place of `name` when it has one. An app without catalogs
 declares no languages.
 
 On macOS, the other strings of `Info.plist`, such as the reasons the
@@ -555,8 +994,8 @@ property list in XML.
 `urlSchemes` and `fileAssociations` in the configuration (see
 [deep links](app.md#deep-links) and [file associations](app.md#file-associations))
 are registered by each package: in the macOS app's `Info.plist`, by the
-Windows installer, and by the Linux desktop entry, install script and
-Debian package.
+Windows installer, and by the Linux desktop entry, install script,
+Debian and RPM packages and PKGBUILD.
 
 ## Publishing
 
@@ -571,7 +1010,8 @@ as Cloudflare R2, with the credentials in `AWS_ACCESS_KEY_ID` and
 
 Build on each platform in CI and upload to the same release: macOS runners
 sign, notarize and make the disk images; any runner compiles and packages
-Windows and Linux apps. Keep the signing secrets in CI secrets:
+Windows and Linux apps, and macOS apps that
+[`macos.signCommand`](#signing-off-a-mac) signs. Keep the signing secrets in CI secrets:
 `MYGO_WINDOWS_CERTIFICATE_PASSWORD`, `MYGO_UPDATER_PRIVATE_KEY`, and the
 notary credentials in a keychain of the macOS runner.
 [GitHub Actions](github-actions.md) has a workflow that does it all.

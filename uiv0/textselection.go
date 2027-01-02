@@ -1,8 +1,9 @@
 package ui
 
 import (
-	"runtime"
 	"strings"
+
+	"github.com/egoist/mygo/internal/platform"
 )
 
 // textPoint identifies a rune of a paragraph by its stable element ID.
@@ -70,7 +71,7 @@ func (e *node) prepareSelectable() {
 	}
 	ed := e.st.editor
 	if ed == nil {
-		ed = newEditor(e.c.rt.now)
+		ed = newEditor(e.c.rt.now, e.c.rt.text)
 		ed.readOnly, ed.multiline = true, true
 		e.st.editor = ed
 	}
@@ -98,7 +99,7 @@ func (e *node) prepareSelectable() {
 // (absolute children paint last). Inline children are already in their
 // paragraph's text, and must not be copied a second time.
 func (rt *engine) collectSelectable(e *node, hidden bool) {
-	hidden = hidden || e.flags&(flagInvisible|flagInert) != 0
+	hidden = hidden || e.flags&(flagInvisible|flagInert) != 0 || e.hidden || e.ignoreInput
 	if !hidden && e.kind == kindText && !e.isInline() && e.st.flags&flagDisabled == 0 && e.flags&flagSelectable != 0 {
 		rt.texts = append(rt.texts, e.st)
 	}
@@ -149,11 +150,32 @@ func (rt *engine) textSelectionVisible(s *state) bool {
 	if !rt.windowFocus() || s.flags&flagDisabled != 0 {
 		return false
 	}
-	if s.textScope == 0 {
-		return rt.focused == s.id
+	// The focused element shows its selection; so does the one an overlay
+	// holding the focus opened from (a context menu on the selection, a
+	// popover), as a native menu leaves the selection drawn under it.
+	for f, n := rt.focused, 0; f != 0 && n < 8; f, n = rt.focusOpener(f), n+1 {
+		if s.textScope == 0 {
+			if f == s.id {
+				return true
+			}
+			continue
+		}
+		if fs := rt.states[f]; s.textScope == rt.selection.scope && fs != nil && fs.textScope == s.textScope && fs.flags&flagDisabled == 0 {
+			return true
+		}
 	}
-	f := rt.states[rt.focused]
-	return s.textScope == rt.selection.scope && f != nil && f.textScope == s.textScope && f.flags&flagDisabled == 0
+	return false
+}
+
+// focusOpener is the element that had the focus as the open overlay holding
+// f opened, or 0 when f is in none.
+func (rt *engine) focusOpener(f uint64) uint64 {
+	for back, opener := range rt.openers {
+		if opener != f && rt.states[back] != nil && rt.within(f, back) {
+			return opener
+		}
+	}
+	return 0
 }
 
 func (rt *engine) syncTextSelection() {
@@ -269,7 +291,7 @@ func textUnit(s *state, at, unit int) (int, int) {
 	case 2:
 		return s.editor.buf.wordAt(at)
 	case 3:
-		return s.editor.lineEdges(at)
+		return s.editor.buf.paraEdges(at)
 	}
 	return at, at
 }
@@ -313,7 +335,7 @@ func (rt *engine) pressTextSelection(s *state, x, y float32, mods Modifiers, cli
 	s = rt.states[p.id]
 	rt.focused, rt.focusVisible = s.id, false
 	rt.pressed = s
-	s.pressed, s.pressMods = true, mods
+	s.pressed, s.pressButton, s.pressMods = true, 0, mods
 	s.editor.dragging = false
 	return true
 }
@@ -452,7 +474,7 @@ func (rt *engine) textSelectionKey(s *state, k keyEvent) bool {
 	s = rt.states[t.caret.id]
 	ed, at := s.editor, t.caret.at
 	mods := k.mods &^ Shift
-	if (runtime.GOOS == "darwin" && mods == Cmd && (k.key == KeyUp || k.key == KeyDown)) ||
+	if (platform.MacKeys && mods == Cmd && (k.key == KeyUp || k.key == KeyDown)) ||
 		(mods == Ctrl && (k.key == KeyHome || k.key == KeyEnd)) {
 		direction := 1
 		if k.key == KeyUp || k.key == KeyHome {
@@ -498,7 +520,7 @@ func (rt *engine) textSelectionKey(s *state, k keyEvent) bool {
 		return true
 	}
 	t.hasDesired = false
-	if (k.key == KeyLeft && at == 0 || k.key == KeyRight && at == ed.buf.n) && !(runtime.GOOS == "darwin" && mods == Cmd) {
+	if (k.key == KeyLeft && at == 0 || k.key == KeyRight && at == ed.buf.n) && !(platform.MacKeys && mods == Cmd) {
 		direction := 1
 		if k.key == KeyLeft {
 			direction = -1

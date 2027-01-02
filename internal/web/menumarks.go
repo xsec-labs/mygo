@@ -3,14 +3,14 @@
 package web
 
 import (
+	"encoding/base64"
 	"slices"
 	"syscall/js"
 
 	"github.com/egoist/mygo/internal/platform"
 )
 
-// iconCSS shows an item's icon, its mask filled with the color of the
-// item's text.
+// iconCSS shows an item's icon.
 const iconCSS = `.mygo-menu-item>.icon{flex:none;width:16px;height:16px;margin-right:-8px;
 -webkit-mask-size:100% 100%;mask-size:100% 100%}`
 
@@ -24,13 +24,12 @@ type menuMarks interface {
 
 func (b *Backend) EnableMenuMarks() {
 	if b.marks == nil {
-		b.marks = &webMarks{masks: map[*platform.MenuIcon]string{}}
+		b.marks = &webMarks{}
 	}
 }
 
 type webMarks struct {
 	styled bool
-	masks  map[*platform.MenuIcon]string // the data URLs of the masks shown
 }
 
 func (k *webMarks) row(row js.Value, m *platform.Menu, it *platform.MenuItem) {
@@ -46,11 +45,17 @@ func (k *webMarks) row(row js.Value, m *platform.Menu, it *platform.MenuItem) {
 		icon.Set("className", "icon")
 		icon.Call("setAttribute", "aria-hidden", "true")
 		if it.Icon != nil {
-			url := "url(" + k.mask(it.Icon) + ")"
+			url := "url(data:image/png;base64," + base64.StdEncoding.EncodeToString(it.Icon.PNG) + ")"
 			st := icon.Get("style")
-			st.Set("backgroundColor", "currentColor")
-			st.Set("webkitMaskImage", url)
-			st.Set("maskImage", url)
+			if it.Icon.Template {
+				// Its coverage, filled with the color of the item's text.
+				st.Set("backgroundColor", "currentColor")
+				st.Set("webkitMaskImage", url)
+				st.Set("maskImage", url)
+			} else {
+				st.Set("backgroundImage", url)
+				st.Set("backgroundSize", "contain")
+			}
 		}
 		row.Call("insertBefore", icon, row.Get("firstChild"))
 	}
@@ -66,27 +71,6 @@ func (k *webMarks) row(row js.Value, m *platform.Menu, it *platform.MenuItem) {
 	letter.Set("className", "accel")
 	letter.Set("textContent", string(it.Letter))
 	row.Call("insertBefore", letter, row.Get("lastChild"))
-}
-
-// mask returns the data URL of an image of icon's coverage.
-func (k *webMarks) mask(icon *platform.MenuIcon) string {
-	if url, ok := k.masks[icon]; ok {
-		return url
-	}
-	canvas := js.Global().Get("document").Call("createElement", "canvas")
-	canvas.Set("width", icon.W)
-	canvas.Set("height", icon.H)
-	ctx := canvas.Call("getContext", "2d")
-	img := ctx.Call("createImageData", icon.W, icon.H)
-	pix := make([]byte, len(icon.Mask)*4)
-	for i, a := range icon.Mask {
-		pix[i*4+3] = a
-	}
-	js.CopyBytesToJS(img.Get("data"), pix)
-	ctx.Call("putImageData", img, 0, 0)
-	url := canvas.Call("toDataURL").String()
-	k.masks[icon] = url
-	return url
 }
 
 // press chooses the item of a letter's key in the innermost menu shown,

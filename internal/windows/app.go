@@ -5,9 +5,7 @@ package windows
 import (
 	"errors"
 	"fmt"
-	"log"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -21,10 +19,17 @@ import (
 // Backend is the Windows (Win32 + WebView2) implementation of
 // platform.Backend.
 type Backend struct {
-	h       platform.AppHandler
-	name    string
-	appHwnd uintptr // hidden window receiving app level messages
-	running bool
+	h    platform.AppHandler
+	name string
+	// background is AppOptions.Background (mygo dev -background):
+	// ShowInactive orders windows in behind another app's foreground
+	// window (behindForeground).
+	background bool
+	appHwnd    uintptr // hidden window receiving app level messages
+	running    bool
+	// exiting is set by Exiting: the windows get only the default
+	// window procedure while they are destroyed.
+	exiting bool
 
 	signaled atomic.Bool
 	// posted are the functions post runs on the main thread.
@@ -43,12 +48,24 @@ type Backend struct {
 	envErr     error
 	envStarted bool
 	envWaiters []func()
+	// envUnthrottled tells that the environment's browser runs, or is
+	// starting, with unthrottledArguments, which the page that started it
+	// asked for; envWarned that a page that asked later was told it was
+	// too late.
+	envUnthrottled, envWarned bool
+	// envAutoplay and envAutoplayWarned are the same for autoplayArguments
+	// (PageOptions.Autoplay).
+	envAutoplay, envAutoplayWarned bool
 	// envResult is whether the environment was created (1) or failed (2),
 	// 0 before, for WebViewAvailable, which any goroutine may call.
 	envResult atomic.Int32
 
 	// cookies gives cookie calls a cookie manager (cookies.go).
 	cookies cookieStore
+	// stores are the profiles of sessions (session.go), privateStores
+	// the number of InPrivate ones made.
+	stores        []*dataStore
+	privateStores int
 
 	menus menuTable
 
@@ -63,7 +80,14 @@ type Backend struct {
 	taskbarButtonCreated uint32
 
 	watchingPower bool
-	notifications map[string]*notification
+	// keepRunning counts the KeepRunning holders, and throttlingBefore is
+	// the power throttling policy the process had before the first of
+	// them, if throttlingKnown, which the last release puts back (power.go).
+	keepRunning      int
+	throttlingBefore powerThrottlingState
+	throttlingKnown  bool
+	clipboardChanged func()
+	notifications    map[string]*notification
 
 	themeSource string
 	badge       string
@@ -72,15 +96,30 @@ type Backend struct {
 
 	// captions are the windows of the controls of windows with a hidden
 	// title bar (titlebar.go), captionFonts their glyphs by DPI.
-	captions     map[uintptr]*captionBar
+	captions map[uintptr]*captionBar
+	// topEdges are the windows over the top resize borders of windows
+	// without a caption (topedge.go), and their windows.
+	topEdges     map[uintptr]*window
 	captionFonts map[int]captionFont
-	// menuFonts are the fonts of the menu items MyGo draws by DPI, and
-	// menuBrushes the brushes of menus' backgrounds by color
-	// (menudraw.go).
+	// menuFonts are the fonts of the menu items MyGo draws by DPI,
+	// menuExtra how much Windows widens them by DPI, and menuBrushes the
+	// brushes of menus' backgrounds by color (menudraw.go).
 	menuFonts   map[int]menuFonts
+	menuExtra   map[int]int32
 	menuBrushes map[uint32]uintptr
-	// menuHook hooks the main thread while menus show.
-	menuHook uintptr
+	// menuHook hooks the main thread while menus show, and menuGlass is
+	// whether they show the material behind them. menuWindows are the
+	// windows of menus it subclassed, and popups counts the popup menus
+	// MyGo is showing: TrackPopupMenuEx runs the menu loop that creates
+	// their windows, and their submenus', unlike the loops of a menu bar's
+	// dropdowns and of Windows' window menu, which are not MyGo's
+	// (menuProc). popupDPI is the DPI of the monitor the popup shows on
+	// while one does, 0 otherwise (trackPopup).
+	menuHook    uintptr
+	menuGlass   bool
+	menuWindows map[uintptr]*menuWindow
+	popups      int
+	popupDPI    int
 	// marks shows the icons and takes the letters of menu items, once an
 	// app gives one (platform.MenuMarker).
 	marks menuMarks
@@ -110,6 +149,7 @@ func New() *Backend {
 		menus:         newMenuTable(),
 		themeSource:   "system",
 		captions:      map[uintptr]*captionBar{},
+		topEdges:      map[uintptr]*window{},
 		captionFonts:  map[int]captionFont{},
 		surfaces:      map[uintptr]*surface{},
 	}
@@ -117,13 +157,14 @@ func New() *Backend {
 	return b
 }
 
-func (b *Backend) Name() string { return "windows/webview2" }
+func (b *Backend) Name() string { return backendName }
 
 func (b *Backend) IsMainThread() bool { return currentThreadID() == mainThreadID }
 
 func (b *Backend) Init(h platform.AppHandler, opts platform.AppOptions) error {
 	b.h = h
 	b.name = opts.Name
+	b.background = opts.Background
 	theBackend = b
 	procCoInitializeEx.Call(0, coinitApartmentThreaded)
 	if has(procSetProcessDpiAwarenessContext) {
@@ -145,43 +186,6 @@ func (b *Backend) Init(h platform.AppHandler, opts platform.AppOptions) error {
 	return nil
 }
 
-// startEnvironment starts creating the WebView2 environment, the first time
-// a window that shows a web page is created, and returns why it cannot,
-// such as a missing WebView2 Runtime. Windows that show native UI need
-// none: an app whose windows all do runs without the runtime.
-func (b *Backend) startEnvironment() error {
-	if b.envStarted {
-		return nil
-	}
-	dir := os.Getenv("LOCALAPPDATA")
-	if dir == "" {
-		dir = os.TempDir()
-	}
-	userData := filepath.Join(dir, sanitize(b.name), "WebView2")
-	_ = os.MkdirAll(userData, 0o755)
-	language := ""
-	if len(b.languages) > 0 {
-		language = b.languages[0]
-	}
-	err := createEnvironment(userData, language, func(env uintptr, err error) {
-		b.env, b.envErr = env, err
-		if err != nil {
-			log.Print(err)
-			b.envResult.Store(2)
-		} else {
-			b.envResult.Store(1)
-		}
-		waiters := b.envWaiters
-		b.envWaiters = nil
-		for _, fn := range waiters {
-			fn()
-		}
-	})
-	// A runtime installed later is found by the next window.
-	b.envStarted = err == nil
-	return err
-}
-
 // whenEnvironment runs fn once the WebView2 environment, which
 // startEnvironment started, exists (or failed).
 func (b *Backend) whenEnvironment(fn func()) {
@@ -190,20 +194,6 @@ func (b *Backend) whenEnvironment(fn func()) {
 		return
 	}
 	b.envWaiters = append(b.envWaiters, fn)
-}
-
-func sanitize(name string) string {
-	out := []rune{}
-	for _, r := range name {
-		if r < ' ' || r == '<' || r == '>' || r == ':' || r == '"' || r == '/' || r == '\\' || r == '|' || r == '?' || r == '*' {
-			r = '_'
-		}
-		out = append(out, r)
-	}
-	if len(out) == 0 {
-		return "MyGo"
-	}
-	return string(out)
 }
 
 func (b *Backend) Run() error {
@@ -237,8 +227,11 @@ func (b *Backend) Signal() {
 func (b *Backend) post(fn func()) {
 	b.postedMu.Lock()
 	b.posted = append(b.posted, fn)
+	first := len(b.posted) == 1
 	b.postedMu.Unlock()
-	postMessage(b.appHwnd, wmAppRun, 0, 0)
+	if first {
+		postMessage(b.appHwnd, wmAppRun, 0, 0)
+	}
 }
 
 func (b *Backend) runPosted() {
@@ -335,7 +328,7 @@ func registerWindowMessage(name string) uint32 {
 
 func wndProc(hwnd, m, wp, lp uintptr) uintptr {
 	b := theBackend
-	if b != nil {
+	if b != nil && !b.exiting {
 		if hwnd == b.appHwnd {
 			if r, ok := b.appMessage(uint32(m), wp, lp); ok {
 				return r
@@ -348,6 +341,10 @@ func wndProc(hwnd, m, wp, lp uintptr) uintptr {
 			if r, ok := c.message(hwnd, uint32(m), wp, lp); ok {
 				return r
 			}
+		} else if w := b.topEdges[hwnd]; w != nil {
+			if r, ok := w.topEdgeMessage(uint32(m), wp, lp); ok {
+				return r
+			}
 		} else if s := b.surfaces[hwnd]; s != nil {
 			if r, ok := s.message(hwnd, uint32(m), wp, lp); ok {
 				return r
@@ -356,6 +353,52 @@ func wndProc(hwnd, m, wp, lp uintptr) uintptr {
 	}
 	r, _, _ := procDefWindowProcW.Call(hwnd, m, wp, lp)
 	return r
+}
+
+// Exiting destroys the windows of MyGo's classes still there, the hidden
+// application window last, before the process exits (#1896). A window
+// left alive takes its Go window procedure into ExitProcess: a DLL that
+// destroys a child of it while it unloads (an input method's helper
+// window, a child of the application window) has Windows call that
+// procedure on the thread already inside the runtime's exit, and the
+// runtime deadlocks there, leaving the process behind. Destroyed now, the
+// children go with them while the runtime still runs. Nothing of the app
+// handles their messages anymore: the app has finished.
+func (b *Backend) Exiting() {
+	if b.exiting || b.appHwnd == 0 {
+		return
+	}
+	thread, _, _ := procGetWindowThreadProcessId.Call(b.appHwnd, 0)
+	if uint32(thread) != currentThreadID() {
+		return // a window can be destroyed only on its own thread
+	}
+	b.exiting = true
+	var hwnds []uintptr
+	enum := syscall.NewCallback(func(hwnd, _ uintptr) uintptr {
+		if hwnd != b.appHwnd && ownClass(hwnd) {
+			hwnds = append(hwnds, hwnd)
+		}
+		return 1
+	})
+	procEnumThreadWindows.Call(thread, enum, 0)
+	for _, hwnd := range append(hwnds, b.appHwnd) {
+		procDestroyWindow.Call(hwnd)
+	}
+	b.appHwnd = 0
+}
+
+// ownClass reports whether hwnd is of one of the window classes that
+// registerClasses registers.
+func ownClass(hwnd uintptr) bool {
+	var buf [64]uint16
+	n, _, _ := procGetClassNameW.Call(hwnd, uintptr(unsafe.Pointer(&buf[0])), uintptr(len(buf)))
+	name := syscall.UTF16ToString(buf[:n])
+	for _, c := range []string{appClass, windowClass, captionClass, flyoutShadowClass} {
+		if name == c {
+			return true
+		}
+	}
+	return false
 }
 
 // appMessage handles the messages of the application window.
@@ -378,6 +421,11 @@ func (b *Backend) appMessage(m uint32, wp, lp uintptr) (uintptr, bool) {
 		return 0, true
 	case wmAppCookieView:
 		b.closeCookieViewNow()
+		return 0, true
+	case wmClipboardUpdate:
+		if b.clipboardChanged != nil {
+			b.clipboardChanged()
+		}
 		return 0, true
 	case wmAppTray:
 		b.trayMessage(uint32(wp), uint32(loword(lp)))
@@ -415,6 +463,10 @@ func (b *Backend) appMessage(m uint32, wp, lp uintptr) (uintptr, bool) {
 			b.recompose()
 			return 0, true
 		}
+		if wp == timerCookieView && checkCookieViews != nil {
+			checkCookieViews(b)
+			return 0, true
+		}
 	case wmAppDeviceRemoved:
 		b.deviceRemoved(wp)
 		return 0, true
@@ -430,9 +482,13 @@ func (b *Backend) appMessage(m uint32, wp, lp uintptr) (uintptr, bool) {
 		return 0, true
 	}
 	if m == b.taskbarCreated && m != 0 {
-		// Explorer restarted: the notification area forgot our icons.
+		// Explorer started, or restarted: the notification area forgot our
+		// icons, or refused them while it was away. A temporary icon, which
+		// only carries a notification's balloon, has lost that balloon with
+		// the rest of explorer, so it is not added again: what is left of it
+		// is reclaimed on its own timer.
 		for _, t := range b.trays {
-			if t.added {
+			if !t.temporary {
 				t.add()
 			}
 		}
@@ -537,9 +593,24 @@ func (a appController) Unhide() {
 	a.b.hidden = nil
 }
 
-func (a appController) IsHidden() bool        { return len(a.b.hidden) > 0 }
-func (a appController) SetBadge(label string) { a.b.badge = label }
-func (a appController) Badge() string         { return a.b.badge }
+func (a appController) IsHidden() bool { return len(a.b.hidden) > 0 }
+func (a appController) SetBadge(label string) {
+	a.b.badge = label
+	if badgeApply == nil {
+		return
+	}
+	for _, w := range a.b.windows {
+		badgeApply(w)
+	}
+}
+
+func (a appController) Badge() string { return a.b.badge }
+
+// IsActive reports whether the window in front is one of the app's.
+func (a appController) IsActive() bool {
+	fg, _, _ := procGetForegroundWindow.Call()
+	return a.b.windows[fg] != nil
+}
 
 const (
 	flashwStop      = 0
@@ -646,11 +717,12 @@ func (a appController) Package() (platform.PackageInfo, bool) {
 	return info, true
 }
 
-// ClearBrowsingData clears the profile the app's web views share, through
-// the web view cookie calls use: a window's, or a hidden one before a
-// window shows a page (cookies.go).
-func (a appController) ClearBrowsingData(done func(error)) {
-	a.withCookieManager(func(_ []platform.Cookie, err error) { done(err) }, func(r *cookieRequest) {
+// ClearBrowsingData clears the profile of store, the one the app's web
+// views share for nil, through the web view cookie calls use: a window's,
+// or a hidden one before a window shows a page (cookies.go). SiteDataAll
+// is ClearBrowsingDataAll, other types ClearBrowsingData of their kinds.
+func (a appController) ClearBrowsingData(store platform.DataStore, types platform.SiteData, done func(error)) {
+	a.withCookieManager(store, func(_ []platform.Cookie, err error) { done(err) }, func(r *cookieRequest) {
 		wv13 := queryInterface(r.webview, &iidICoreWebView2_13)
 		if wv13 == 0 {
 			r.finish(nil, errors.New("mygo: clearing browsing data needs a newer WebView2 Runtime"))
@@ -672,7 +744,12 @@ func (a appController) ClearBrowsingData(done func(error)) {
 				return
 			}
 			r.finish(nil, nil)
-		}, func(h uintptr) uintptr { return comCall(p2, profile2ClearBrowsingDataAll, h) })
+		}, func(h uintptr) uintptr {
+			if types.All() {
+				return comCall(p2, profile2ClearBrowsingDataAll, h)
+			}
+			return comCall(p2, profile2ClearBrowsingData, browsingDataKinds(types), h)
+		})
 		if failed(hr) {
 			r.finish(nil, hresultError("clearing browsing data", hr))
 		}

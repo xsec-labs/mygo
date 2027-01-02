@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	"github.com/egoist/mygo/internal/bridge"
 	"github.com/egoist/mygo/internal/platform"
@@ -29,7 +30,40 @@ func (w *Window) bridgeScript() string {
 		Secret:   w.secret,
 		Locale:   App.Locale(),
 		Dir:      appDir(),
+		Fit:      w.fitLimits(),
 	})
+}
+
+// fitLimits returns the limits of the size of a window that takes its
+// page's (FitContent), in the CSS pixels of its page, or nil. Main thread
+// only.
+func (w *Window) fitLimits() *bridge.FitContent {
+	if w.fit == nil || w.content {
+		return nil
+	}
+	l := bridge.NewFitContent(w.fit.min, w.fit.max, w.fit.zoom)
+	return &l
+}
+
+// zoomChanged tells the page of a window that its zoom changed, and with
+// it the CSS pixels of the room the window controls take and of the
+// limits of FitContent: the page that shows through an event, and the
+// pages it loads next through its scripts. Main thread only.
+func (w *Window) zoomChanged() {
+	w.sendTitleBar()
+	if w.fit == nil || w.native == nil || w.content {
+		return
+	}
+	w.fit.zoom = w.native.Zoom()
+	w.userScripts = w.pageScripts()
+	w.native.SetUserScripts(w.userScripts)
+	if msg, err := encodeEvent(bridge.FitContentEvent, w.fitLimits()); err == nil {
+		w.enqueue(msg, true)
+	}
+	// The content keeps its size in CSS pixels, which are other DIPs now.
+	if f := w.fit; f.told {
+		w.fitContentSize(f.content)
+	}
 }
 
 // preferencesScriptIndex is the place of preferencesScript in a window's
@@ -38,15 +72,20 @@ const preferencesScriptIndex = 1
 
 // pageScripts are the scripts a page of the window gets at document start:
 // the bridge, the preferences of the page and the preload script.
+// It binds the controls of a title bar the first time a window has a page
+// (bindTitleBarControls).
 func (w *Window) pageScripts() []platform.UserScript {
-	if w.untrusted != nil {
+	if w.isolated != nil {
 		// An untrusted page gets the message channel and nothing else: no
 		// bridge, no preferences, no preload script.
 		return []platform.UserScript{{Source: untrustedScript(w.secret)}}
 	}
+	if !w.content {
+		bindTitleBarControls()
+	}
 	scripts := []platform.UserScript{{Source: w.bridgeScript()}, {Source: preferencesScript()}}
 	if w.preload != "" {
-		scripts = append(scripts, platform.UserScript{Source: w.preload})
+		scripts = append(scripts, platform.UserScript{Source: w.preload, AllFrames: w.preloadAllFrames})
 	}
 	return scripts
 }
@@ -62,7 +101,7 @@ func localeEvent(locale string) (message, error) {
 // tells its listeners only of a language it did not have. Main thread
 // only.
 func (w *Window) sendLocale() {
-	if w.content != nil || w.native == nil || w.untrusted != nil {
+	if w.content || w.native == nil || w.isolated != nil {
 		return
 	}
 	if msg, err := localeEvent(App.Locale()); err == nil {
@@ -79,7 +118,7 @@ func pagesLocaleChanged(locale string) {
 		return
 	}
 	for _, w := range pageWindows() {
-		if w.content != nil || w.native == nil || w.untrusted != nil {
+		if w.content || w.native == nil || w.isolated != nil {
 			continue
 		}
 		w.userScripts = w.pageScripts()
@@ -109,7 +148,7 @@ func sendPreferences() {
 // the backend replaces, so that their first paint has them, and the
 // current one through the event. Main thread only.
 func (w *Window) sendPreferences(prefs ThemePreferences, script string) {
-	if w.content != nil || w.native == nil || w.untrusted != nil || len(w.userScripts) <= preferencesScriptIndex ||
+	if w.content || w.native == nil || w.isolated != nil || len(w.userScripts) <= preferencesScriptIndex ||
 		w.userScripts[preferencesScriptIndex].Source == script {
 		return
 	}
@@ -126,40 +165,61 @@ func (w *Window) sendPreferences(prefs ThemePreferences, script string) {
 func decodeResult(raw []byte, v any) error { return json.Unmarshal(raw, v) }
 
 const (
+	// evalStart and evalEnd run code as an async arrow function, out of
+	// reach of the wrapper's own names, and answer with its result as JSON.
+	// A document that goes away never settles what it was waiting for, and
+	// WebKit answers for its promise only once the garbage collector takes
+	// it, which never happens while the page keeps it, as the back-forward
+	// cache keeps pages whole. So until the code answers, the page's
+	// pagehide answers that it was left. Listening is best effort: a page
+	// that replaced addEventListener or removeEventListener still gets its
+	// answers, as before.
+	evalStart = "return(async p=>{let h;try{return JSON.stringify({ok:true,v:await new Promise((ok,no)=>{try{addEventListener('pagehide',h=()=>no(h),true)}catch{}p.then(ok,no)})})}catch(e){return JSON.stringify(e===h?{left:true}:{ok:false,e:String(e&&e.message||e)})}finally{try{removeEventListener('pagehide',h,true)}catch{}}})((async()=>"
+	evalEnd   = ")())"
 	// The expression form: compile errors mean code is not an expression.
-	evalExpr = "try{return JSON.stringify({ok:true,v:await(\n%s\n)})}catch(e){return JSON.stringify({ok:false,e:String(e&&e.message||e)})}"
+	evalExpr = evalStart + "(\n%s\n)" + evalEnd
 	// The statement form runs code as a function body.
-	evalBody = "try{return JSON.stringify({ok:true,v:await(async()=>{\n%s\n})()})}catch(e){return JSON.stringify({ok:false,e:String(e&&e.message||e)})}"
+	evalBody = evalStart + "{\n%s\n}" + evalEnd
 )
 
 // evalCanceled, a hook of tests, runs after eval delivered the
-// cancellation of its context.
-var evalCanceled func()
+// cancellation of its context. Cancellations run on goroutines of their
+// own, which may outlive the test that set it, so it is atomic.
+var evalCanceled atomic.Pointer[func()]
 
 // eval returns the JSON result of code, which shares the memory of the
 // page's answer.
 func (w *Window) eval(ctx context.Context, code string) (jsontext.Value, error) {
-	if w.content != nil {
+	if w.content {
 		return nil, errNoPage
 	}
 	type result struct {
 		raw string
 		err error
 	}
-	// Both the cancellation and the page may answer; the first one counts
-	// and the other must not block.
-	ch := make(chan result, 2)
+	// The cancellation, the page and the window closing may all answer; the
+	// first one counts and the others must not block.
+	ch := make(chan result, 3)
 	stop := context.AfterFunc(ctx, func() {
 		deliver(ch, result{err: ctx.Err()})
-		if evalCanceled != nil {
-			evalCanceled()
+		if f := evalCanceled.Load(); f != nil {
+			(*f)()
 		}
 	})
 	defer stop()
 
 	ran := false
+	var off func()
 	w.do(func(n platform.Window) {
 		ran = true
+		// A window opened with the quit under way: no one will close it, and
+		// the event loop stops before the page answers.
+		if nativeCalls.stopped {
+			deliver(ch, result{err: errLoopStopped})
+			return
+		}
+		// The page of a closed window never answers.
+		off = w.onClosed.add(func() { deliver(ch, result{err: errDestroyed}) }, false)
 		expr := strings.TrimRight(code, " \t\r\n;")
 		n.CallAsyncFunction(fmt.Sprintf(evalExpr, expr), func(res string, err error) {
 			if err == nil {
@@ -189,16 +249,23 @@ func (w *Window) eval(ctx context.Context, code string) (jsontext.Value, error) 
 		return nil, errDestroyed
 	}
 	r := await(ch)
+	if off != nil {
+		off()
+	}
 	if r.err != nil {
 		return nil, r.err
 	}
 	var out struct {
-		OK bool     `json:"ok"`
-		V  rawValue `json:"v"`
-		E  string   `json:"e"`
+		OK   bool     `json:"ok"`
+		V    rawValue `json:"v"`
+		E    string   `json:"e"`
+		Left bool     `json:"left"`
 	}
 	if err := json.Unmarshal(stringBytes(r.raw), &out); err != nil {
 		return nil, fmt.Errorf("mygo: unexpected eval result %q: %w", r.raw, err)
+	}
+	if out.Left {
+		return nil, platform.ErrNavigated
 	}
 	if !out.OK {
 		return nil, &EvalError{Message: out.E}
@@ -211,7 +278,7 @@ func (w *Window) eval(ctx context.Context, code string) (jsontext.Value, error) 
 // start; this keeps the current page, and later ones, up to date. Main
 // thread only.
 func (w *Window) sendTitleBar() {
-	if w.content != nil || !w.hiddenTitleBar || w.native == nil {
+	if w.content || !w.hiddenTitleBar || w.native == nil {
 		return
 	}
 	if msg, err := encodeEvent(bridge.TitleBarEvent, bridge.NewTitleBar(w.native.TitleBar(), w.native.Zoom())); err == nil {
@@ -219,9 +286,29 @@ func (w *Window) sendTitleBar() {
 	}
 }
 
+// sendActive tells the page of a window, or of a web view in one, whether
+// the window is drawn as active (active.go). Pages start active, and hear
+// otherwise as their DOM is ready. Main thread only.
+func (w *Window) sendActive() {
+	if w.content || w.native == nil {
+		return
+	}
+	if msg, err := encodeEvent(bridge.WindowActiveEvent, w.top().active); err == nil {
+		w.enqueue(msg, true)
+	}
+}
+
+// maxUntrustedMessage is the size of the largest message an untrusted
+// page (PageOptions.Untrusted) may post: what MyGo's bridge posts in pages
+// that call no Go method is much smaller.
+const maxUntrustedMessage = 4 << 10
+
 // handleMessage routes a message posted by the page bridge. It runs on the
 // main thread.
 func (w *Window) handleMessage(msg string) {
+	if w.untrusted && len(msg) > maxUntrustedMessage {
+		return // what the bridge posts is smaller
+	}
 	msg, ok := strings.CutPrefix(msg, w.secret)
 	if !ok {
 		return // not from the bridge
@@ -233,21 +320,62 @@ func (w *Window) handleMessage(msg string) {
 	// Calls are decoded and executed off the main thread. The page context
 	// is captured here so a navigation cannot slip in between.
 	if len(msg) > 12 && msg[:12] == `{"t":"call",` {
+		if w.untrusted {
+			// Rejected right away, without a goroutine per message.
+			handleCall(w, nil, msg, false)
+			return
+		}
 		go handleCall(w, w.pageContext(), msg, w.trusted)
 		return
 	}
-	var m struct {
-		T string  `json:"t"`
-		X float64 `json:"x"` // drop
-		Y float64 `json:"y"`
-		C int64   `json:"c"` // channels
-		K string  `json:"k"`
-		N int64   `json:"n"`
+	// A source's value is the largest message a page sends: decode only
+	// what routes it, and let the call's goroutine decode the value. The
+	// bridge writes "t" first, so the prefix catches every value it sends;
+	// one written otherwise falls through and is dropped, which only the
+	// page's own bridge could do, and it never does.
+	if len(msg) > 16 && msg[:16] == `{"t":"src-push",` {
+		if hooks := sourceHooksPtr.Load(); hooks != nil {
+			var m struct {
+				C int64    `json:"c"`
+				K string   `json:"k"`
+				P rawValue `json:"p"`
+			}
+			if err := json.Unmarshal(stringBytes(msg), &m, decodeOptions); err == nil {
+				hooks.message(w, m.C, m.K, m.P, false)
+			}
+		}
+		return
 	}
-	if err := json.Unmarshal(stringBytes(msg), &m); err != nil {
+	var m struct {
+		T  string  `json:"t"`
+		X  float64 `json:"x"` // drop
+		Y  float64 `json:"y"`
+		C  int64   `json:"c"` // channels and sources
+		K  string  `json:"k"`
+		ID int64   `json:"id"` // the call of a cancel
+		N  int64   `json:"n"`
+		V  string  `json:"v"` // theme-color
+		W  float64 `json:"w"` // content-size
+		H  float64 `json:"h"`
+		SW float64 `json:"sw"`
+		SH float64 `json:"sh"`
+		// context-menu: the link, its text, the image, the media, the
+		// selection, and whether it is editable.
+		L  string `json:"l"`
+		LT string `json:"lt"`
+		I  string `json:"i"`
+		M  string `json:"m"`
+		S  string `json:"s"`
+		E  bool   `json:"e"`
+	}
+	if err := json.Unmarshal(stringBytes(msg), &m, decodeOptions); err != nil {
 		return
 	}
 	switch m.T {
+	case "cancel":
+		// The page gave up a call: the method's context is canceled, and
+		// the reply is of no use to it.
+		w.cancelCall(m.ID, m.K)
 	case "dom-ready":
 		w.outMu.Lock()
 		w.domReady = true
@@ -258,19 +386,37 @@ func (w *Window) handleMessage(msg string) {
 		// the controls before a change.
 		w.sendTitleBar()
 		w.sendLocale()
+		if !w.top().active {
+			w.sendActive()
+		}
 		w.flush()
 		fire(&w.onDOMReady)
 		w.readyToShow()
+	case "theme-color":
+		c, err := parseColor(m.V)
+		w.setThemeColor(c, m.V != "" && err == nil)
+	case "content-size":
+		w.fitContentSize(contentSize{m.W, m.H, m.SW, m.SH})
 	case "drag":
-		if w.native != nil {
+		if w.native != nil && !w.untrusted {
 			w.native.StartDrag()
 		}
 	case "dblclick":
-		if w.native != nil {
+		if w.native != nil && !w.untrusted {
 			w.native.TitleBarDoubleClicked()
 		}
 	case "escape":
 		w.escape()
+	case "context-menu":
+		// What a context menu about to open was opened on, which the
+		// backend may not tell (context_menu.go). An untrusted page's
+		// record over maxUntrustedMessage, as of a long selection, is
+		// dropped with the rest.
+		if w.onContextMenu.len() > 0 {
+			w.contextTarget = &contextTarget{platform.ContextMenuTarget{
+				LinkURL: m.L, LinkText: m.LT, ImageURL: m.I, MediaURL: m.M, SelectionText: m.S, Editable: m.E,
+			}, m.X, m.Y}
+		}
 	case "drop":
 		if w.native != nil {
 			w.filesDropped(w.native.DroppedFiles(), int(m.X), int(m.Y))
@@ -281,6 +427,10 @@ func (w *Window) handleMessage(msg string) {
 		}
 	case "chan-close":
 		w.pageClosedChannel(m.C, m.K)
+	case "src-end":
+		if hooks := sourceHooksPtr.Load(); hooks != nil {
+			hooks.message(w, m.C, m.K, nil, true)
+		}
 	}
 }
 

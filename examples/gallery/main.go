@@ -24,12 +24,17 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/glassv0"
 	"github.com/egoist/mygo/uiv0"
+	"github.com/egoist/mygo/uiv0/command"
 	"github.com/egoist/mygo/uiv0/richtext"
 )
 
 type gallery struct {
-	win *mygo.Window
-	md  markdownDemo
+	// compact is set while the window is a phone's width (compactView).
+	compact  bool
+	palette  command.State
+	commands []command.Item
+	win      *mygo.Window
+	md       markdownDemo
 	// router shows the pages: "/overview", "/list", and a row of the list,
 	// "/list/42".
 	router *ui.Router
@@ -37,9 +42,14 @@ type gallery struct {
 	// rtl lays the gallery out right to left, as an app in Arabic or
 	// Hebrew is (MYGO_DIRECTION=rtl does it for the whole window).
 	rtl bool
+	// drawnMenus draws every menu of the window in it, with the theme's
+	// look: context menus, menu buttons', tables' and text inputs'.
+	drawnMenus bool
 	// language is the language chosen on the Languages page, "" for the
 	// system's.
 	language string
+	// zoom is how many steps of zooms the gallery is zoomed from 1.
+	zoom     int
 	count    int
 	agree    bool
 	notify   bool
@@ -117,6 +127,9 @@ type gallery struct {
 	// The meeting's day and time, and the tint of its text.
 	meeting time.Time
 	tint    ui.Color
+	// A task's due date, chosen in a calendar that pops over its chip.
+	due     time.Time
+	dueOpen bool
 	// The indicators' values: the rating, the battery, the quality and
 	// the range of prices.
 	stars               int
@@ -143,6 +156,11 @@ type gallery struct {
 	draft    string
 	// chart is the state of the Charts page.
 	chart galleryCharts
+	// The card whose menu is drawn in the window: its settings, and what
+	// its menu did last.
+	cardZoom   string
+	cardPinned bool
+	cardDid    string
 }
 
 // galleryTask is a task of the Drag and drop card.
@@ -305,6 +323,7 @@ var (
 	starIcon    = icon(`<path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1-5.4-2.9-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z"/>`)
 	checkIcon   = icon(`<path d="M20 6 9 17l-5-5"/>`)
 	chevronIcon = icon(`<path d="m6 9 6 6 6-6"/>`)
+	dotsIcon    = icon(`<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>`)
 	loaderIcon  = icon(`<path d="M21 12a9 9 0 1 1-6.2-8.6"/>`)
 	// A picture in its own colors: gradients, a clip path, and a dot in
 	// currentColor.
@@ -333,6 +352,42 @@ func pageOf(path string) string {
 }
 
 func (g *gallery) view(c *ui.Context) {
+	w, _ := c.Size()
+	g.compact = w < compactWidth
+	// On a phone, the system's stack shows the pages, under its own bar:
+	// in the compact view alone, where the pages fill the window.
+	g.router.SystemStack = g.compact
+	if g.compact {
+		g.compactView(c)
+	} else {
+		g.wideView(c)
+	}
+	g.commandPalette(c)
+	// Ctrl+1…9 (Cmd on macOS) switch to the first nine pages.
+	for i, p := range pages[:min(len(pages), 9)] {
+		if c.Shortcut(ui.Cmd, ui.Key1+ui.Key(i)) {
+			g.router.Push(pagePath(p))
+		}
+	}
+	// Ctrl+= and Ctrl+- (Cmd on macOS) zoom the gallery in and out, as a
+	// browser zooms a page, sharp; Ctrl+0 zooms it back.
+	switch {
+	case c.Shortcut(ui.Cmd, ui.KeyEqual) || c.Shortcut(ui.Cmd|ui.Shift, ui.KeyEqual):
+		g.zoom = min(g.zoom+1, len(zooms)-1-zoomOne)
+	case c.Shortcut(ui.Cmd, ui.KeyMinus):
+		g.zoom = max(g.zoom-1, -zoomOne)
+	case c.Shortcut(ui.Cmd, ui.Key0):
+		g.zoom = 0
+	}
+	c.SetZoom(zooms[zoomOne+g.zoom])
+	if g.drawnMenus {
+		c.SetMenuPresentation(ui.PopoverMenus)
+	} else {
+		c.SetMenuPresentation(ui.SystemMenus)
+	}
+}
+
+func (g *gallery) wideView(c *ui.Context) {
 	root := ui.Row(c)
 	if g.rtl {
 		// Given first, so that what is built inside reads it.
@@ -345,58 +400,143 @@ func (g *gallery) view(c *ui.Context) {
 			// The pages, which keep their place in the history: back on one,
 			// it is scrolled where it was.
 			g.router.View(c, func(r *ui.Route) {
-				ui.Scroll(c).Grow(1).Padding(12, 32, 28).Gap(18).Children(func() {
-					if r.Match("/list/{row}") {
-						g.listRow(c, r)
-						return
-					}
-					page := pageOf(r.Path())
-					if page == "" {
-						r.Title("Not found")
-						ui.Text(c, "Not found").FontSize(26).Bold()
-						return
-					}
-					r.Title(page)
-					ui.Text(c, page).FontSize(26).Bold()
-					switch page {
-					case "Overview":
-						g.overview(c)
-					case "Controls":
-						g.controls(c)
-					case "Text":
-						g.text(c)
-					case "Rich Text":
-						g.richText(c)
-					case "List":
-						g.list(c)
-					case "Charts":
-						g.charts(c)
-					case "Markdown":
-						g.markdownPage(c)
-					case "Styling":
-						g.styling(c)
-					case "Drawing":
-						g.drawing(c)
-					case "Glass":
-						g.glassPage(c)
-					case "Overlays":
-						g.overlays(c)
-					case "Motion":
-						g.motion(c)
-					case "Languages":
-						g.languages(c)
+				ui.Scroll(c).Grow(1).Padding(12, 32, 28).Gap(18).Children(func() { g.page(c, r) })
+			})
+		})
+		g.modal(c)
+	})
+}
+
+// compactWidth is the width under which the gallery is a phone's: a list
+// of the pages, each pushed over it under a bar with a back button.
+const compactWidth = 640
+
+// compactView shows the pages as a phone's app does: the list of them at
+// "/", from which a page slides in, and back to it. On phones the system's
+// navigation bar shows the title and the back button; elsewhere the
+// gallery draws its own.
+func (g *gallery) compactView(c *ui.Context) {
+	ui.Column(c).Fill().Children(func() {
+		path := g.router.Path()
+		if !g.router.InSystemStack(c) {
+			g.compactBar(c, path)
+		}
+		g.router.View(c, func(r *ui.Route) {
+			if r.Match("/") {
+				r.Title("MyGo UI")
+				g.pageList(c)
+				return
+			}
+			ui.Scroll(c).Grow(1).Padding(8, 16, 24).Gap(18).Children(func() { g.page(c, r) })
+		})
+		g.modal(c)
+	})
+}
+
+// compactBar is the compact view's bar where the system shows none: a back
+// button and the title of the page.
+func (g *gallery) compactBar(c *ui.Context, path string) {
+	ui.Row(c).Height(48).Padding(0, 8).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
+		if path != "/" {
+			if g.router.CanGoBack() {
+				ui.BackButton(c, g.router)
+			} else if ui.Button(c, "‹ Pages").Clicked() {
+				g.router.Push("/")
+			}
+		}
+		title := g.router.Title()
+		if path == "/" || title == "" {
+			title = "MyGo UI"
+		}
+		ui.Text(c, title).FontSize(17).Bold().Grow(1).SingleLine()
+	})
+}
+
+// pageList lists the pages, in their sections, as a phone's settings do.
+func (g *gallery) pageList(c *ui.Context) {
+	t := c.Theme()
+	ui.Scroll(c).Grow(1).Padding(8, 16, 24).Gap(20).Children(func() {
+		for _, section := range []struct {
+			title string
+			pages []string
+		}{{"Widgets", pages[:6]}, {"Look", pages[6:]}} {
+			ui.Column(c.Key(section.title)).Gap(6).Children(func() {
+				ui.Text(c, section.title).FontSize(13).Bold().TextColor(t.TextMuted).Padding(0, 4)
+				ui.Column(c).Radius(12).Background(t.Surface).Children(func() {
+					for i, p := range section.pages {
+						if i > 0 {
+							ui.Divider(c).MarginStart(50)
+						}
+						row := ui.Row(c.Key(p)).Padding(12, 16).Gap(14).AlignItems(ui.Center).Label(p)
+						row.Children(func() {
+							ui.Icon(c, pageIcons[p]).Size(20, 20).TextColor(t.Accent)
+							ui.Text(c, p).Grow(1)
+							if p == "List" {
+								ui.Badge(c, "10k")
+							}
+							ui.Text(c, "›").FontSize(20).TextColor(t.TextMuted)
+						})
+						if row.Clicked() {
+							g.router.Push(pagePath(p))
+						}
 					}
 				})
 			})
-		})
-	})
-	// Ctrl+1…9 (Cmd on macOS) switch to the first nine pages.
-	for i, p := range pages[:min(len(pages), 9)] {
-		if c.Shortcut(ui.Cmd, ui.Key1+ui.Key(i)) {
-			g.router.Push(pagePath(p))
 		}
+	})
+}
+
+// page builds the page of route r.
+func (g *gallery) page(c *ui.Context, r *ui.Route) {
+	if r.Match("/list/{row}") {
+		g.listRow(c, r)
+		return
+	}
+	page := pageOf(r.Path())
+	if page == "" {
+		r.Title("Not found")
+		ui.Text(c, "Not found").FontSize(26).Bold()
+		return
+	}
+	r.Title(page)
+	if !g.compact { // the compact view's bar shows it
+		ui.Text(c, page).FontSize(26).Bold()
+	}
+	switch page {
+	case "Overview":
+		g.overview(c)
+	case "Controls":
+		g.controls(c)
+	case "Text":
+		g.text(c)
+	case "Rich Text":
+		g.richText(c)
+	case "List":
+		g.list(c)
+	case "Charts":
+		g.charts(c)
+	case "Markdown":
+		g.markdownPage(c)
+	case "Styling":
+		g.styling(c)
+	case "Drawing":
+		g.drawing(c)
+	case "Glass":
+		g.glassPage(c)
+	case "Overlays":
+		g.overlays(c)
+	case "Motion":
+		g.motion(c)
+	case "Languages":
+		g.languages(c)
 	}
 }
+
+// zooms are the zooms Ctrl+= and Ctrl+- step through, as browsers'.
+var zooms = []float32{0.5, 0.67, 0.75, 0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2, 2.5, 3}
+
+// zoomOne is the index of 1 in zooms.
+const zoomOne = 5
 
 // toolbar goes back and forward in the history of the pages, and shows
 // the path of the page: Cmd+[ and Cmd+] on macOS, Alt+Left and Alt+Right
@@ -415,6 +555,10 @@ func (g *gallery) toolbar(c *ui.Context) {
 			g.router.Push(pagePath(page))
 		}
 		ui.Spacer(c)
+		if ui.Button(c, "Go to page…").Clicked() {
+			g.palette.Open = true
+		}
+		ui.Toggle(c, &g.drawnMenus, "Drawn menus").Tooltip("Draw every menu in the window, with the theme's look, rather than the system's")
 		ui.Toggle(c, &g.rtl, "Right to left").Tooltip("Lay the gallery out right to left")
 	}).Label("Navigation").Padding(8, 24, 0)
 }
@@ -430,7 +574,9 @@ func (g *gallery) listRow(c *ui.Context, r *ui.Route) {
 		return
 	}
 	r.Title(fmt.Sprintf("Row %d", n))
-	ui.Text(c, fmt.Sprintf("Row %d", n)).FontSize(26).Bold()
+	if !g.compact { // the compact view's bar shows it
+		ui.Text(c, fmt.Sprintf("Row %d", n)).FontSize(26).Bold()
+	}
 	card(c, "", func() {
 		for _, f := range []struct {
 			label string
@@ -748,6 +894,19 @@ func (g *gallery) controls(c *ui.Context) {
 				ui.Form(c, func() {
 					ui.Field(c, "Time", func() { ui.TimeInput(c, &g.meeting).Label("Meeting") })
 					ui.Field(c, "Tint", func() { ui.ColorWell(c, &g.tint) })
+					ui.Field(c, "Due", func() {
+						chip := ui.Button(c, g.due.Format("Jan 2"))
+						if chip.Clicked() {
+							g.dueOpen = !g.dueOpen
+						}
+						// Browse pages through the months without choosing,
+						// so the popover closes only on a day picked.
+						ui.Popover(c, chip, &g.dueOpen, func() {
+							if ui.Calendar(c, &g.due).Browse().Changed() {
+								g.dueOpen = false
+							}
+						})
+					})
 				})
 				ui.Text(c, g.meeting.Format("Monday, January 2 at 15:04")).TextColor(g.tint)
 			})
@@ -787,13 +946,35 @@ func (g *gallery) controls(c *ui.Context) {
 					}
 				}
 			})
+			share := ui.SplitButton(c, "Share")
+			share.Arrow.Menu(func(m *ui.Menu) {
+				if m.Item("Copy Link").Chosen() {
+					c.Toast("Copied the link")
+				}
+				if m.Item("Share by Email…").Chosen() {
+					c.Toast("Shared by email")
+				}
+			})
+			if share.Button.Clicked() {
+				c.Toast("Shared")
+			}
 			ui.Link(c, "Open mygo.dev", "https://github.com/egoist/mygo")
 		})
 		ui.Text(c, "Tab moves the focus; Enter or Space presses the focused button.").TextColor(t.TextMuted)
 	})
 	card(c, "Toolbar", func() {
 		ui.Toolbar(c, func() {
-			ui.Button(c, "New")
+			create := ui.SplitButton(c, "New")
+			create.Arrow.PopoverMenuButton(func(m *ui.Menu) {
+				for _, from := range []string{"Letter", "Report", "Résumé"} {
+					if m.Item("New " + from).Chosen() {
+						c.Toast("New " + from)
+					}
+				}
+			})
+			if create.Button.Clicked() {
+				c.Toast("New document")
+			}
 			ui.Button(c, "Open")
 			ui.ToggleGroup(c, func() {
 				ui.Toggle(c, &g.bold, "Bold")
@@ -816,9 +997,9 @@ func (g *gallery) controls(c *ui.Context) {
 			})
 		}, func() {
 			ui.Column(c).Fill().Padding(10).Children(func() {
-				ui.Text(c, "Drag the divider, or focus it and press the arrows.").TextColor(t.TextMuted)
+				ui.Text(c, "Drag the divider, double-click it to reset, or focus it and press the arrows.").TextColor(t.TextMuted)
 			})
-		}).Height(140).Border(1, t.Border).Radius(t.Radius).Clip()
+		}).SplitReset(160).Height(140).Border(1, t.Border).Radius(t.Radius).Clip()
 	})
 	card(c, "Built on bases", func() {
 		ui.Text(c, "Bases are the widgets without their look: the pointer, the keys, the focus and accessibility, styled here anew.").TextColor(t.TextMuted)
@@ -1221,6 +1402,8 @@ func (g *gallery) styling(c *ui.Context) {
 			bar("sRGB").Gradient(blue, yellow, 90)
 			bar("Oklab").LinearGradient(ui.LinearGradient{From: blue, To: yellow, Angle: 90, Oklab: true})
 			bar("Stops at 40% and 60%").LinearGradient(ui.LinearGradient{From: blue, To: yellow, Angle: 90, Start: 0.4, End: 0.6})
+			bar("Radial, from the right").RadialGradient(ui.RadialGradient{Center: ui.Point{X: 0.9, Y: 0.5}, Oklab: true,
+				Stops: []ui.GradientStop{{Color: yellow, At: 0}, {Color: blue, At: 1}}})
 			ui.Row(c).Height(30).Radius(6).Background(t.Surface).Stripes(t.Border, 4, 6, 45).Center().Children(func() {
 				ui.Text(c, "Stripes: unavailable").FontSize(12).TextColor(t.TextMuted)
 			})
@@ -1232,6 +1415,7 @@ func (g *gallery) styling(c *ui.Context) {
 			ui.RichText(c, ui.Span{Text: "Search results "}, ui.Span{Text: "stand out", Background: ui.RGBA(250, 204, 21, 0.45)},
 				ui.Span{Text: " with a background."})
 			ui.Text(c, "Underlines of their own color and thickness").Underline().DecorationColor(t.Accent).DecorationThickness(2)
+			ui.Text(c, "An underline dropped below the descenders: typography").Underline().UnderlineOffset(5)
 			ui.Text(c, "A highlight behind every line").TextBackground(t.Selection)
 			ui.Text(c, strings.Repeat("A line cut with an ellipsis of its own. ", 3)).SingleLine().Ellipsis(" →")
 		})
@@ -1380,6 +1564,16 @@ func (g *gallery) glassPage(c *ui.Context) {
 		ui.Segmented(c, &g.glassStyle, "Regular", "Clear").Label("Glass")
 		ui.Segmented(c, &g.glassEdge, "Glass bar", "Soft edge", "Hard edge", "Progressive blur").Label("Under the toolbar")
 	})
+	// Panes that nearly touch merge into one surface, as AppKit's
+	// NSGlassEffectContainerView's do.
+	ui.Text(c, "Panes that nearly touch merge into one surface.").TextColor(t.TextMuted)
+	group := glass.NewGroup(c)
+	group.Radius = 22
+	group.Gap(6).Children(func() {
+		for _, label := range []string{"Cut", "Copy", "Paste"} {
+			group.Pane(ui.Box(c).Size(76, 44).Center().Children(func() { ui.Text(c, label) }))
+		}
+	})
 	style := glass.Regular
 	if g.glassStyle == 1 {
 		style = glass.Clear
@@ -1474,11 +1668,29 @@ var itemMotion = ui.ElementTransition{
 var flingStyles = []ui.Animation{ui.Smooth, ui.Snappy, ui.Bouncy}
 
 // tileMatch is the identity a tile of the Motion page shares with its
-// detail view.
-type tileMatch struct{ i int }
+// detail view, and tileTitle the identity its title shares with the
+// view's heading.
+type (
+	tileMatch struct{ i int }
+	tileTitle struct{ i int }
+)
 
-// tileMotion moves the tiles into their detail view and back.
-var tileMotion = ui.ElementTransition{Animation: &ui.Animation{Spring: ui.SpringOptions{Duration: 450 * time.Millisecond, Bounce: 0.12}}}
+// tileSpring moves the tiles into their detail view and back: tileFlight
+// flies what the views share, and tileMorph the characters of their
+// titles, while tileFade fades the rest in and out.
+var (
+	tileSpring = ui.Animation{Spring: ui.SpringOptions{Duration: 450 * time.Millisecond, Bounce: 0.12}}
+	tileFlight = ui.ElementTransition{Animation: &tileSpring, Fly: true}
+	tileFade   = ui.ElementTransition{Animation: &tileSpring, Enter: &ui.Motion{}, Exit: &ui.Motion{}}
+	tileMorph  = ui.ContentTransition{Morph: true, Animation: &tileSpring}
+)
+
+// tileNames are the titles of the tiles, and tileHeadings those of their
+// detail views.
+var (
+	tileNames    = []string{"Ocean", "Forest", "Desert"}
+	tileHeadings = []string{"Ocean at dusk", "Forest in the rain", "Desert at noon"}
+)
 
 func (g *gallery) motion(c *ui.Context) {
 	t := c.Theme()
@@ -1550,15 +1762,27 @@ func (g *gallery) motion(c *ui.Context) {
 				})
 			})
 		})
-		card(c, "Shared elements", func() {
-			ui.Text(c, "A tile opens into its detail view from where it was, and goes back to its place.").FontSize(12).TextColor(t.TextMuted)
-			ui.Box(c).Key("tile-stage").Height(190).Radius(10).Border(1, t.Border).Clip().Padding(12).Children(func() {
+		card(c, "Magic Move", func() {
+			ui.Text(c, "A tile flies into its detail view from where it was, its title morphing into the heading, as the rest fades.").FontSize(12).TextColor(t.TextMuted)
+			ui.Box(c).Key("tile-stage").Height(190).Radius(10).Border(1, t.Border).Clip().Children(func() {
+				// What the views share flies (Match, Fly), the titles
+				// morphing, as the rest fades.
+				shared := func(i int) (tile, title ui.ElementTransition) {
+					tile, title = tileFlight, tileFlight
+					tile.Match, title.Match = tileMatch{i}, tileTitle{i}
+					return tile, title
+				}
 				if g.tileOpen == 0 {
-					ui.Row(c).Gap(12).Children(func() {
+					ui.Row(c.Key("tiles")).Absolute().Fill().Padding(12).Gap(12).Transition(tileFade).Children(func() {
 						for i, col := range motionColors[:3] {
-							tr := tileMotion
-							tr.Match = tileMatch{i}
-							if ui.Box(c.Key(i)).Size(64, 64).Radius(12).Background(col).Cursor(ui.CursorPointer).Transition(tr).Clicked() {
+							tile, title := shared(i)
+							box := ui.Column(c.Key(i)).Size(80, 80).Padding(8).Justify(ui.End).Radius(12).Background(col).
+								Cursor(ui.CursorPointer).Transition(tile)
+							box.Children(func() {
+								ui.Text(c, tileNames[i]).FontSize(12).Bold().TextColor(ui.RGB(255, 255, 255)).
+									Transition(title).ContentTransition(tileMorph)
+							})
+							if box.Clicked() {
 								g.tileOpen = i + 1
 							}
 						}
@@ -1566,12 +1790,11 @@ func (g *gallery) motion(c *ui.Context) {
 					return
 				}
 				i := g.tileOpen - 1
-				ui.Column(c).Gap(10).Children(func() {
-					tr := tileMotion
-					tr.Match = tileMatch{i}
-					ui.Box(c.Key("hero")).Size(240, 120).Radius(16).Background(motionColors[i]).Transition(tr)
+				tile, title := shared(i)
+				ui.Column(c.Key("detail")).Absolute().Fill().Padding(12).Gap(10).Transition(tileFade).Children(func() {
+					ui.Box(c.Key("hero")).Height(110).Radius(16).Background(motionColors[i]).Transition(tile)
 					ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
-						ui.Text(c, fmt.Sprintf("Tile %d", i+1)).Bold().Grow(1)
+						ui.Text(c, tileHeadings[i]).FontSize(18).Bold().Grow(1).Transition(title).ContentTransition(tileMorph)
 						if ui.Button(c, "Back").Clicked() {
 							g.tileOpen = 0
 						}
@@ -1583,22 +1806,24 @@ func (g *gallery) motion(c *ui.Context) {
 
 	ui.Grid(c).Columns(2).Gap(16).Children(func() {
 		card(c, "Cards that turn over", func() {
-			ui.Text(c, "Turned in 3D and seen in perspective, each face hides while it is turned away.").FontSize(12).TextColor(t.TextMuted)
+			ui.Text(c, "Turned in 3D and seen in perspective, each face hides while it is turned away, and the card lifts toward you as it turns.").FontSize(12).TextColor(t.TextMuted)
 			stage := ui.Box(c).Key("flip-stage").Height(150).Center()
 			turn := float32(0)
 			if g.cardFlipped {
 				turn = 180
 			}
 			turn = stage.AnimateTo("turn", turn, ui.Animation{Spring: ui.SpringOptions{Duration: 600 * time.Millisecond, Bounce: 0.15}})
+			// Nearer the viewer halfway over, as a card picked up to turn.
+			lift := 60 * float32(math.Abs(math.Sin(float64(turn)*math.Pi/180)))
 			stage.Children(func() {
 				ui.Box(c).Key("flip-card").Size(200, 120).Children(func() {
 					front := ui.Column(c).Key("front").Absolute().Fill().Center().Gap(4).Radius(14).Background(t.Surface).Border(1, t.Border).Shadow(0, 4, 16, 0, ui.RGBA(0, 0, 0, 0.12))
-					front.RotateY(turn).Perspective(800).BackfaceHidden().Children(func() {
+					front.RotateY(turn).TranslateZ(lift).Perspective(800).BackfaceHidden().Children(func() {
 						ui.Text(c, "Front").Bold()
 						ui.Text(c, "Click to turn over").FontSize(12).TextColor(t.TextMuted)
 					})
 					back := ui.Column(c).Key("back").Absolute().Fill().Center().Radius(14).Background(t.Accent)
-					back.RotateY(turn + 180).Perspective(800).BackfaceHidden().Children(func() {
+					back.RotateY(turn + 180).TranslateZ(lift).Perspective(800).BackfaceHidden().Children(func() {
 						ui.Text(c, "Back").Bold().TextColor(t.AccentText)
 					})
 					if front.Clicked() || back.Clicked() {
@@ -1773,6 +1998,41 @@ func (g *gallery) overlays(c *ui.Context) {
 					entry.Children(func() { ui.Text(c, item) })
 				}
 			})
+			// A menu drawn in the window, with the theme's look, rather than
+			// the system's: on a right-click, and below the card's ⋯ button.
+			cardMenu := func(m *ui.Menu) {
+				if m.Item("Duplicate").Shortcut(ui.Cmd, ui.KeyD).Chosen() {
+					g.cardDid = "Duplicated"
+				}
+				if m.Item("Pinned").Checked(g.cardPinned).Chosen() {
+					g.cardPinned = !g.cardPinned
+				}
+				m.Submenu("Zoom", func(m *ui.Menu) {
+					for _, z := range []string{"Small", "Medium", "Large"} {
+						if m.Item(z).Radio(g.cardZoom == z).Chosen() {
+							g.cardZoom = z
+						}
+					}
+				})
+				m.Separator()
+				if m.Item("Delete").Disabled(g.cardPinned).Chosen() {
+					g.cardDid = "Deleted"
+				}
+			}
+			card := ui.Row(c).Gap(4).AlignItems(ui.Center).Padding(2).PaddingStart(12).Radius(t.Radius).Border(1, t.Border).Focusable().Label("Card")
+			card.PopoverMenu(cardMenu)
+			card.Children(func() {
+				label := "Right-click me"
+				if g.cardDid != "" {
+					label = g.cardDid
+				}
+				ui.Text(c, label)
+				more := ui.ButtonBase(c).Label("More").Padding(4).Radius(t.Radius).Children(func() { ui.Icon(c, dotsIcon) })
+				if more.Hovered() {
+					more.Background(t.SurfaceHover)
+				}
+				more.PopoverMenuButton(cardMenu)
+			})
 			ui.Button(c, "Hover me").Tooltip("Tooltips show after the pointer rests a moment.")
 			if ui.Button(c, "Alert").Clicked() {
 				g.alert = true
@@ -1787,13 +2047,20 @@ func (g *gallery) overlays(c *ui.Context) {
 		})
 	})
 	ui.Textf(c, "%d notes. Undo in the toast brings a deleted one back.", g.notes).FontSize(12).TextColor(t.TextMuted)
-	if ui.AlertDialog(c, &g.alert, "Delete “Notes”?", "This deletes the note on all your devices. You can't undo this.", "Cancel", "Delete") == 1 {
+	if ui.AlertDialogWith(c, &g.alert, "Delete “Notes”?", "This deletes the note on all your devices. You can't undo this.",
+		ui.AlertButton{Label: "Cancel"}, ui.AlertButton{Label: "Delete", Destructive: true}) == 1 {
 		g.notes--
 		c.Toast("Note deleted")
 	}
+}
+
+// modal is the dialog that Open dialog on the Overlays page and Enter in
+// the Text page's email field open, built with the window's content, on
+// any page, so that it shows on the page that opened it.
+func (g *gallery) modal(c *ui.Context) {
 	ui.Modal(c, &g.dialog, func() {
 		ui.Text(c, "A modal dialog").FontSize(18).Bold()
-		ui.Text(c, "Click outside or press Escape to close it.").TextColor(t.TextMuted)
+		ui.Text(c, "Click outside or press Escape to close it.").TextColor(c.Theme().TextMuted)
 		ui.Row(c).Gap(8).Justify(ui.End).Children(func() {
 			if ui.PrimaryButton(c, "Done").Clicked() {
 				g.dialog = false
@@ -1803,7 +2070,11 @@ func (g *gallery) overlays(c *ui.Context) {
 }
 
 func main() {
-	g := &gallery{router: ui.NewRouter("/overview"), items: []motionItem{{1, "Item 1"}, {2, "Item 2"}, {3, "Item 3"}}, nextItem: 3, size: "Medium", fruit: "Apple", plan: "Pro", volume: 35, picked: -1, starred: map[int]bool{}, split: 160, copies: 1, tree: map[string]bool{"ui": true}, birthday: time.Date(1815, 12, 10, 0, 0, 0, 0, time.UTC), now: time.Now(), font: "Helvetica", tags: []string{"go", "native"}, sections: [3]bool{true}, sectionsOpen: [2]bool{true, true}, stars: 4, battery: 35, quality: 75, priceLow: 100, priceHigh: 350, meeting: time.Date(2026, 10, 15, 9, 30, 0, 0, time.Local), tint: ui.Hex("#2563eb"), lens: [2]float32{110, 190}, glassEdge: 1, notes: 12, notifyMail: true, pathDepth: 4, chart: newCharts()}
+	start := "/overview"
+	if runtime.GOOS == "ios" || runtime.GOOS == "android" {
+		start = "/" // the list of the pages, as a phone's app starts
+	}
+	g := &gallery{router: ui.NewRouter(start), items: []motionItem{{1, "Item 1"}, {2, "Item 2"}, {3, "Item 3"}}, nextItem: 3, size: "Medium", fruit: "Apple", cardZoom: "Medium", plan: "Pro", volume: 35, picked: -1, starred: map[int]bool{}, split: 160, copies: 1, tree: map[string]bool{"ui": true}, birthday: time.Date(1815, 12, 10, 0, 0, 0, 0, time.UTC), now: time.Now(), font: "Helvetica", tags: []string{"go", "native"}, sections: [3]bool{true}, sectionsOpen: [2]bool{true, true}, stars: 4, battery: 35, quality: 75, priceLow: 100, priceHigh: 350, meeting: time.Date(2026, 10, 15, 9, 30, 0, 0, time.Local), due: time.Date(2026, 10, 29, 0, 0, 0, 0, time.Local), tint: ui.Hex("#2563eb"), lens: [2]float32{110, 190}, glassEdge: 1, notes: 12, notifyMail: true, pathDepth: 4, chart: newCharts()}
 	// The languages of the Languages page's menu.
 	mygo.App.SetLanguages(galleryLanguages...)
 	mygo.App.WhenReady(func() {

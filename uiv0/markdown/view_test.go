@@ -1,6 +1,7 @@
 package markdown
 
 import (
+	"fmt"
 	"os"
 	"slices"
 	"strings"
@@ -41,6 +42,31 @@ func TestViewLinks(t *testing.T) {
 	tt.Click("bad")
 	if !slices.Equal(clicked, []string{"javascript:alert(1)"}) || len(tt.OpenedURLs()) > 0 {
 		t.Errorf("OnLink got %q, opened %q", clicked, tt.OpenedURLs())
+	}
+}
+
+// TestViewFootnoteDefinedTwice shows a footnote defined twice once, as
+// its first definition has it, which is the one its reference reaches.
+func TestViewFootnoteDefinedTwice(t *testing.T) {
+	const src = "A claim.[^1]\n\n[^1]: First.\n\n[^1]: Second.\n"
+	tt := ui.NewTester(func(c *ui.Context) { View(c, src, nil) }, 600, 400)
+	if got, want := tt.Texts(), []string{"A claim.[1]", "[1]", "1.", "First."}; !slices.Equal(got, want) {
+		t.Errorf("texts %q, want %q", got, want)
+	}
+}
+
+// TestViewTableHeaderLinks reaches a link in a table's header, which
+// shows what is inside it as a cell does, still named by its text.
+func TestViewTableHeaderLinks(t *testing.T) {
+	src := "| [Name](https://go.dev) | Size |\n|---|---|\n| a.txt | 1 KB |\n"
+	tt := ui.NewTester(func(c *ui.Context) { View(c, src, nil) }, 600, 400)
+	for _, name := range []string{"Name", "Size"} {
+		if _, ok := tt.AccessByRole(ui.RoleColumnHeader, name); !ok {
+			t.Errorf("no column header named %q", name)
+		}
+	}
+	if _, ok := tt.AccessByRole(ui.RoleLink, "Name"); !ok {
+		t.Error("the header's link is not in the tree")
 	}
 }
 
@@ -187,6 +213,45 @@ func TestThemeOverrides(t *testing.T) {
 	got := resolve(th, def)
 	if got.Link != th.Link || got.FontSize != 20 || got.Text != def.Text || got.Headings[0].Size != def.Headings[0].Size {
 		t.Errorf("resolved %+v", got)
+	}
+}
+
+// TestThemeLinkSpans checks that Theme.LinkWeight lifts link text, code
+// in a link too, which keeps the code face and wash, and leaves text
+// outside links alone.
+func TestThemeLinkSpans(t *testing.T) {
+	o := &Options{Theme: &Theme{LinkWeight: 500}}
+	th := resolve(o.Theme, DefaultTheme(ui.LightTheme()))
+	var st *viewState
+	ui.NewTester(func(c *ui.Context) {
+		st = *ui.Local(View(c, "Read [the `x.go` docs](https://example.com) and `y.go`.", o), stateKey{}, newState)
+	}, 400, 100)
+	var link, linkCode, code *ui.Span
+	for i := range st.paras {
+		for _, pc := range st.paras[i].p.pieces {
+			for k := range pc.spans {
+				switch s := &pc.spans[k]; s.Text {
+				case "the ":
+					link = s
+				case "x.go":
+					linkCode = s
+				case "y.go":
+					code = s
+				}
+			}
+		}
+	}
+	if link == nil || linkCode == nil || code == nil {
+		t.Fatalf("link or code span missing in %+v", st.paras)
+	}
+	if link.Weight != th.LinkWeight {
+		t.Errorf("link text weighs %d, want %d", link.Weight, th.LinkWeight)
+	}
+	if linkCode.Font != th.CodeFont || linkCode.Background != th.CodeBackground || linkCode.Weight != th.LinkWeight {
+		t.Errorf("code in a link shows %+v, want the code face and wash at %d", *linkCode, th.LinkWeight)
+	}
+	if code.Font != th.CodeFont || code.Background != th.CodeBackground || code.Weight == th.LinkWeight {
+		t.Errorf("code outside a link shows %+v, want the code face and wash at its own weight", *code)
 	}
 }
 
@@ -415,6 +480,162 @@ func TestOrderedMarkerStaysOnOneLine(t *testing.T) {
 			if r.H > 24 { // 14 DIPs text, 1.6 line height: one line is below 24
 				t.Errorf("%q: a marker is %v high, it wraps", src, r.H)
 			}
+		}
+	}
+}
+
+// A selection starting or ending with a space inside emphasis copies as
+// Markdown with the space outside the delimiters, which open and close
+// nothing next to it: "**bold **" shows its asterisks.
+func TestViewCopyMarkdownSpaceInEmphasis(t *testing.T) {
+	for _, c := range []struct {
+		src  string
+		a, z int
+		want string
+	}{
+		{"Some **bold text** here", 5, 10, "**bold** "},
+		{"Some **bold text** here", 9, 14, " **text**"},
+		{"Some *very important* point", 4, 10, " *very* "},
+		{"Some ~~old text~~ here", 5, 9, "~~old~~ "},
+		{"Some *a **b c** d* here", 7, 9, "***b*** "},
+		{"Some **bold text** here", 9, 10, " "},
+		{"Some `a b` here", 5, 7, "`a `"},
+		{"Some [the guide](u) here", 5, 9, "[the ](u)"},
+	} {
+		src := c.src
+		_, get := rvView(&src, nil)
+		st := get()
+		text := rvParaText(st, 1)
+		part := rvPart(st, rvElemOf(t, st, 1), text, c.a, c.z)
+		if got := st.copyMarkdown([]ui.SelectedText{part}); got != c.want {
+			t.Errorf("%q, %q selected: copied as Markdown %q, want %q", c.src, runeSlice(text, c.a, c.z), got, c.want)
+		}
+	}
+}
+
+func TestInlineCodeFollowsSurroundingSize(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		for _, width := range []int{320, 900} {
+			t.Run(fmt.Sprintf("dark=%v/width=%d", dark, width), func(t *testing.T) {
+				source := "已改成：**`安全设备统计.xlsx`** → `01-危险源`（17 项）\n\n# 标题 `heading`\n\n```text\nblock\n```"
+				options := &Options{Theme: &Theme{FontSize: 14, CodeSize: 12.0 / 14, InlineCodeSize: 1}}
+				var st *viewState
+				tt := ui.NewTester(func(c *ui.Context) {
+					if dark {
+						c.SetTheme(ui.DarkTheme())
+					} else {
+						c.SetTheme(ui.LightTheme())
+					}
+					st = *ui.Local(View(c, source, options), stateKey{}, newState)
+				}, width, 700)
+				found := 0
+				for _, paragraph := range st.paras {
+					for _, piece := range paragraph.p.pieces {
+						for _, span := range piece.spans {
+							want := float32(14)
+							switch span.Text {
+							case "安全设备统计.xlsx", "01-危险源":
+							case "heading":
+								want = st.th.em(st.th.Headings[0].Size)
+							default:
+								continue
+							}
+							found++
+							if span.Size != want || span.Font != st.th.CodeFont || span.Background != st.th.CodeBackground {
+								t.Fatalf("inline code lost surrounding size or code styling: %+v, want size %v", span, want)
+							}
+							if span.Text == "安全设备统计.xlsx" && span.Weight != st.th.StrongWeight {
+								t.Fatal("bold code lost weight")
+							}
+						}
+					}
+				}
+				if found != 3 {
+					t.Fatalf("found %d inline code spans", found)
+				}
+				if st.th.em(st.th.CodeSize) != 12 {
+					t.Fatal("code block size changed")
+				}
+				if _, ok := tt.Find("block"); !ok {
+					t.Fatal("code block missing")
+				}
+			})
+		}
+	}
+}
+
+func TestLegacyCodeSizeStillSetsInlineSize(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		for _, width := range []int{320, 900} {
+			t.Run(fmt.Sprintf("dark=%v/width=%d", dark, width), func(t *testing.T) {
+				source := "已改成：**`安全设备统计.xlsx`** → `01-危险源`（17 项）\n\n# 标题 `heading`\n\n```text\nblock\n```"
+				options := &Options{Theme: &Theme{FontSize: 14, CodeSize: 12.0 / 14}}
+				var st *viewState
+				tt := ui.NewTester(func(c *ui.Context) {
+					if dark {
+						c.SetTheme(ui.DarkTheme())
+					} else {
+						c.SetTheme(ui.LightTheme())
+					}
+					st = *ui.Local(View(c, source, options), stateKey{}, newState)
+				}, width, 700)
+				found := 0
+				for _, paragraph := range st.paras {
+					for _, piece := range paragraph.p.pieces {
+						for _, span := range piece.spans {
+							want := float32(12)
+							switch span.Text {
+							case "安全设备统计.xlsx", "01-危险源":
+							case "heading":
+								want = st.th.em(st.th.Headings[0].Size) * (12.0 / 14)
+							default:
+								continue
+							}
+							found++
+							if span.Size != want || span.Font != st.th.CodeFont || span.Background != st.th.CodeBackground {
+								t.Fatalf("inline code lost surrounding size or code styling: %+v, want size %v", span, want)
+							}
+							if span.Text == "安全设备统计.xlsx" && span.Weight != st.th.StrongWeight {
+								t.Fatal("bold code lost weight")
+							}
+						}
+					}
+				}
+				if found != 3 {
+					t.Fatalf("found %d inline code spans", found)
+				}
+				if st.th.em(st.th.CodeSize) != 12 {
+					t.Fatal("code block size changed")
+				}
+				if _, ok := tt.Find("block"); !ok {
+					t.Fatal("code block missing")
+				}
+			})
+		}
+	}
+}
+
+func TestInlineCodeSizeWithoutTheme(t *testing.T) {
+	for i, options := range []*Options{nil, {}} {
+		var st *viewState
+		ui.NewTester(func(c *ui.Context) {
+			st = *ui.Local(View(c, "run `go test`", options), stateKey{}, newState)
+		}, 400, 200)
+		found := false
+		for _, paragraph := range st.paras {
+			for _, piece := range paragraph.p.pieces {
+				for _, span := range piece.spans {
+					if span.Text == "go test" {
+						found = true
+						if want := st.th.em(0.875); span.Size != want {
+							t.Errorf("options %d: code span size %v, want %v", i, span.Size, want)
+						}
+					}
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("options %d: no code span", i)
 		}
 	}
 }

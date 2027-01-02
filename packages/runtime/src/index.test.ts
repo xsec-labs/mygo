@@ -1,6 +1,8 @@
 import { afterEach, expect, test } from "bun:test";
 import {
   Channel,
+  Source,
+  bind,
   call,
   currentWindow,
   direction,
@@ -14,13 +16,16 @@ import {
   onFileDrop,
   onLocaleChange,
   onPreferences,
+  onWindowActive,
   preferences,
   runtime,
+  windowActive,
   type DocumentState,
   type FileDrop,
   type Runtime,
   type ThemePreferences,
 } from "./index";
+import type { CallOptions } from "./types";
 
 const calls: [string, unknown[]][] = [];
 const listeners = new Map<string, (payload: unknown) => void>();
@@ -36,8 +41,14 @@ const fake: Runtime = {
     }
     return method as T;
   },
+  callWith: async <T>(method: string, args: unknown[], options?: CallOptions) => {
+    calls.push([method, args]);
+    if (options?.signal?.aborted) throw options.signal.reason;
+    return method as T;
+  },
   channel: <T>(onmessage?: (value: T) => void) =>
     ({ onmessage, onclose: null, closed: false, close() {}, [Symbol.asyncIterator]: () => ({}) }) as unknown as Channel<T>,
+  source: <T>() => ({ send: async () => {}, close() {}, closed: false }) as unknown as Source<T>,
   on: (name, listener) => {
     listeners.set(name, listener as (payload: unknown) => void);
     return () => listeners.delete(name);
@@ -52,15 +63,27 @@ const fake: Runtime = {
   preferences: { accent: null, reduceMotion: false, reduceTransparency: true, highContrast: false, textScale: 1 },
   locale: "en",
   dir: "ltr",
+  windowActive: false,
   window: {
     minimize: () => fake.call("mygo:window.Minimize"),
     maximize: () => fake.call("mygo:window.Maximize"),
     unmaximize: () => fake.call("mygo:window.Unmaximize"),
     toggleMaximize: () => fake.call("mygo:window.ToggleMaximize"),
     isMaximized: () => fake.call("mygo:window.IsMaximized"),
+    isMinimized: () => fake.call("mygo:window.IsMinimized"),
     toggleFullScreen: () => fake.call("mygo:window.ToggleFullScreen"),
+    setFullScreen: (on) => fake.call("mygo:window.SetFullScreen", on),
+    isFullScreen: () => fake.call("mygo:window.IsFullScreen"),
     close: () => fake.call("mygo:window.Close"),
     setTitle: (title) => fake.call("mygo:window.SetTitle", title),
+    focus: () => fake.call("mygo:window.Focus"),
+    isFocused: () => fake.call("mygo:window.IsFocused"),
+    setSize: (width, height) => fake.call("mygo:window.SetSize", width, height),
+    setPosition: (x, y) => fake.call("mygo:window.SetPosition", x, y),
+    center: () => fake.call("mygo:window.Center"),
+    setAlwaysOnTop: (on) => fake.call("mygo:window.SetAlwaysOnTop", on),
+    isAlwaysOnTop: () => fake.call("mygo:window.IsAlwaysOnTop"),
+    getBounds: () => fake.call("mygo:window.GetBounds"),
   },
 };
 
@@ -95,9 +118,43 @@ test("delegates to window.mygo", async () => {
   await currentWindow.setTitle("Hi");
   expect(calls.at(-1)).toEqual(["mygo:window.SetTitle", ["Hi"]]);
 
+  await currentWindow.setSize(800, 600);
+  expect(calls.at(-1)).toEqual(["mygo:window.SetSize", [800, 600]]);
+
+  await currentWindow.setPosition(10, 20);
+  expect(calls.at(-1)).toEqual(["mygo:window.SetPosition", [10, 20]]);
+
+  await currentWindow.setAlwaysOnTop(true);
+  expect(calls.at(-1)).toEqual(["mygo:window.SetAlwaysOnTop", [true]]);
+
+  // A length of no whole DIP is rounded by the bridge, which the bridge's
+  // own tests pin; this one forwards what it is given.
+  await currentWindow.setSize(600.5, 400.4);
+  expect(calls.at(-1)).toEqual(["mygo:window.SetSize", [600.5, 400.4]]);
+
+  await currentWindow.getBounds();
+  expect(calls.at(-1)).toEqual(["mygo:window.GetBounds", []]);
+
   const err = await call("Svc.Fail").catch((e: unknown) => e);
   expect(isCallError(err)).toBe(true);
   expect(isCallError(new Error("other"))).toBe(false);
+});
+
+test("bind and with", async () => {
+  (globalThis as { mygo?: Runtime }).mygo = fake;
+  const greet = bind<[string], string>("Greeter.Greet", (name: string) => [name]);
+  expect(await greet("Ada")).toBe("Greeter.Greet");
+  expect(calls).toEqual([["Greeter.Greet", ["Ada"]]]);
+
+  // The options of the call go with the arguments.
+  const ac = new AbortController();
+  expect(await greet.with({ signal: ac.signal })("Ada")).toBe("Greeter.Greet");
+  expect(calls.at(-1)).toEqual(["Greeter.Greet", ["Ada"]]);
+
+  // A signal that is aborted already rejects the call.
+  const aborted = new AbortController();
+  aborted.abort("no time");
+  await expect(greet.with({ signal: aborted.signal })("Ada")).rejects.toBeDefined();
 });
 
 test("Channel", () => {
@@ -146,6 +203,17 @@ test("preferences and onPreferences", () => {
   expect(got).toEqual([changed]);
   off();
   expect(listeners.has("mygo:preferences")).toBe(false);
+});
+
+test("windowActive and onWindowActive", () => {
+  (globalThis as { mygo?: Runtime }).mygo = fake;
+  expect(windowActive()).toBe(false);
+  const got: boolean[] = [];
+  const off = onWindowActive((a) => got.push(a));
+  listeners.get("mygo:window-active")?.(true);
+  expect(got).toEqual([true]);
+  off();
+  expect(listeners.has("mygo:window-active")).toBe(false);
 });
 
 test("locale, direction and onLocaleChange", () => {

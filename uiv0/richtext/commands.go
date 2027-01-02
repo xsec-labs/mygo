@@ -84,9 +84,11 @@ func (d *Document) formatting() Formatting {
 	}
 	pa, pz := d.text.paragraphSpan(a, z)
 	seqEach(d.text.seq(), pa, func(i int, p *richPara) bool {
+		st := p.style
 		if i == pa {
-			f.Paragraph = p.style
-		} else if p.style != f.Paragraph {
+			f.Paragraph = st
+		} else if st.ID = f.Paragraph.ID; st != f.Paragraph {
+			// Paragraphs of other IDs look the same.
 			f.ParagraphsMixed = true
 		}
 		return i < pz
@@ -265,7 +267,12 @@ func (d *Document) ToggleQuote() {
 	d.lock()
 	defer d.mu.Unlock()
 	off := d.paragraphsAll(func(p ParagraphStyle) bool { return p.Quote })
-	d.formatParagraphs(func(p *ParagraphStyle) { p.Quote = !off })
+	d.formatParagraphs(func(p *ParagraphStyle) {
+		if off || !p.Quote {
+			p.QuoteDepth = 0
+		}
+		p.Quote = !off
+	})
 }
 
 func (d *Document) ToggleCodeBlock() {
@@ -312,6 +319,7 @@ func (d *Document) ToggleChecked(i int) {
 // InsertText replaces the selection with s, in the typing attributes, as
 // typing does but as a step of undo of its own.
 func (d *Document) InsertText(s string) {
+	s = normalizeNewlines(s)
 	d.lock()
 	defer d.mu.Unlock()
 	a, z := d.span()

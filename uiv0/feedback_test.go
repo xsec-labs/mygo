@@ -88,8 +88,11 @@ func TestBreadcrumbs(t *testing.T) {
 		t.Errorf("a click on the last item: %d", chosen)
 	}
 	tt.send(platform.SurfaceEvent{Kind: platform.AccessibilityOn})
-	accessNode(t, tt.h.access, platform.RoleGroup, "Path")
+	accessNode(t, tt.h.access, platform.RoleNavigation, "Path")
 	accessNode(t, tt.h.access, platform.RoleLink, "ada")
+	if n := accessNode(t, tt.h.access, platform.RoleText, "Documents"); n.Current != platform.CurrentPage {
+		t.Errorf("the last item is current %v, not the page", n.Current)
+	}
 	for _, n := range tt.h.access.Nodes {
 		if n.Role == platform.RoleLink && n.Label == "Documents" {
 			t.Error("the last item is a link")
@@ -143,6 +146,80 @@ func TestAlertDialog(t *testing.T) {
 	}
 }
 
+// alertLayout builds an alert in a window of the width, and returns its box
+// and its buttons'.
+func alertLayout(t *testing.T, w float32, title, message string, buttons ...string) (panel Rect, boxes []Rect) {
+	t.Helper()
+	open := true
+	tt := coreNewTester(func(c *context) {
+		coreAlertDialog(c, &open, title, message, buttons...)
+	}, int(w), 400)
+	tt.send(platform.SurfaceEvent{Kind: platform.AccessibilityOn})
+	n := accessNode(t, tt.h.access, platform.RoleAlertDialog, title)
+	panel = Rect{float32(n.Bounds.X), float32(n.Bounds.Y), float32(n.Bounds.W), float32(n.Bounds.H)}
+	for _, label := range buttons {
+		b := accessNode(t, tt.h.access, platform.RoleButton, label)
+		boxes = append(boxes, Rect{float32(b.Bounds.X), float32(b.Bounds.Y), float32(b.Bounds.W), float32(b.Bounds.H)})
+	}
+	return panel, boxes
+}
+
+// An alert's buttons stay inside it, however many and however long.
+func TestAlertDialogFitsButtons(t *testing.T) {
+	inside := func(t *testing.T, panel Rect, boxes []Rect) {
+		t.Helper()
+		for i, b := range boxes {
+			if b.X < panel.X || b.X+b.W > panel.X+panel.W || b.Y+b.H > panel.Y+panel.H {
+				t.Errorf("button %d at %+v sticks out of the alert at %+v", i, b, panel)
+			}
+		}
+	}
+	labels := []string{"Cancel", "Shut Them Down", "Keep Running"}
+	const long = "One message long enough that it wraps onto lines of its own in the alert rather than widening it to the whole window."
+
+	// There is room: one line of buttons, in a wider alert.
+	panel, boxes := alertLayout(t, 900, "Quit OpenVM?", long, labels...)
+	inside(t, panel, boxes)
+	if boxes[0].Y+boxes[0].H <= boxes[2].Y {
+		t.Errorf("the buttons wrapped with room to spare: %+v in %+v", boxes, panel)
+	}
+	if boxes[2].X+boxes[2].W <= boxes[1].X {
+		t.Errorf("buttons out of order: %+v", boxes)
+	}
+	// The message wraps: it does not make the alert as wide as it is long.
+	if panel.W > 600 {
+		t.Errorf("the alert is %v wide: the text widened it", panel.W)
+	}
+
+	// Two short buttons: as wide as ever.
+	short, boxes := alertLayout(t, 900, "Delete Notes?", long, "Cancel", "Delete")
+	inside(t, short, boxes)
+	if short.W != 300 {
+		t.Errorf("an alert of short buttons is %v wide, want 300", short.W)
+	}
+
+	// A narrow window: the alert keeps inside it, the buttons wrap.
+	panel, boxes = alertLayout(t, 300, "Quit OpenVM?", long, labels...)
+	inside(t, panel, boxes)
+	if panel.X < 0 || panel.X+panel.W > 300 {
+		t.Errorf("the alert at %+v sticks out of the window", panel)
+	}
+	if panel.W != 260 {
+		t.Errorf("the alert in a narrow window is %v wide, want 260", panel.W)
+	}
+	if boxes[0].Y+boxes[0].H > boxes[2].Y {
+		t.Errorf("the buttons did not wrap: %+v", boxes)
+	}
+
+	// A label longer than the window lets the alert have: the button keeps
+	// inside it.
+	panel, boxes = alertLayout(t, 200, "Quit?", "", "Cancel", "A label too long to fit in a window as narrow as this one")
+	inside(t, panel, boxes)
+	if panel.X < 0 || panel.X+panel.W > 200 {
+		t.Errorf("the alert at %+v sticks out of the window", panel)
+	}
+}
+
 // Escape closes an alert whatever its buttons say: a localized one, one
 // without a Cancel, one with a single button.
 func TestAlertDialogEscape(t *testing.T) {
@@ -157,6 +234,28 @@ func TestAlertDialogEscape(t *testing.T) {
 		if open || len(got) != 1 || got[0] != AlertDismissed {
 			t.Errorf("%q: Escape left it open %v, returned %v", buttons, open, got)
 		}
+	}
+}
+
+// Escape (and Android's back, which sends it) is taken while an alert
+// that closes on it is open: the system then leaves the key alone, as
+// Android keeps the app in front rather than sending it to the background.
+func TestAlertDialogTakesEscape(t *testing.T) {
+	open := true
+	tt := coreNewTester(func(c *context) {
+		coreAlertDialog(c, &open, "Delete Notes?", "", "OK")
+	}, 500, 400)
+	tt.Frame()
+	if !tt.rt.keyDown(0, KeyEscape, false) {
+		t.Errorf("an open alert did not take Escape")
+	}
+	tt.rt.releaseKey(KeyEscape, KeyUnknown)
+	tt.Frame()
+	if open {
+		t.Fatalf("Escape left the alert open")
+	}
+	if tt.rt.keyDown(0, KeyEscape, false) {
+		t.Errorf("Escape taken with nothing open to close")
 	}
 }
 
@@ -182,6 +281,101 @@ func TestAlertDialogKeepOpen(t *testing.T) {
 	tt.Frame()
 	if open || chosen != 0 {
 		t.Errorf("Enter: open %v, chose %d", open, chosen)
+	}
+}
+
+// A destructive button shows in the theme's Danger color and is never the
+// default: the last button that is not destructive is, in the accent,
+// with the focus, which Enter clicks, as AppKit's hasDestructiveAction.
+func TestAlertDialogDestructive(t *testing.T) {
+	open, got := true, []int{}
+	buttons := []AlertButton{{Label: "Cancel"}, {Label: "Delete", Destructive: true}}
+	tt := coreNewTester(func(c *context) {
+		if i := coreAlertDialogWith(c, &open, "Delete Notes?", "You can't undo this.", buttons...); i != -1 {
+			got = append(got, i)
+		}
+	}, 500, 400)
+	th := LightTheme()
+	if !tt.Focused("Cancel") {
+		t.Fatal("the default is not the button that is not destructive")
+	}
+	if c := textColor(t, tt, "Delete"); !sameRGB(c, th.Danger) {
+		t.Errorf("Delete in %v, not the theme's Danger %v", c, th.Danger)
+	}
+	if c := textColor(t, tt, "Cancel"); !sameRGB(c, th.AccentText) {
+		t.Errorf("Cancel in %v, not the default's AccentText %v", c, th.AccentText)
+	}
+	tt.Key(0, KeyEnter)
+	if open || len(got) != 1 || got[0] != 0 {
+		t.Fatalf("Enter: open %v, chose %v; want Cancel", open, got)
+	}
+	open, got = true, nil
+	tt.Frame()
+	tt.Click("Delete")
+	if open || len(got) != 1 || got[0] != 1 {
+		t.Fatalf("a click on Delete: open %v, chose %v", open, got)
+	}
+	// Enter clicks Delete once Tab has moved the focus to it.
+	open, got = true, nil
+	tt.Frame()
+	tt.Key(0, KeyTab)
+	if !tt.Focused("Delete") {
+		t.Fatal("Tab did not move the focus to Delete")
+	}
+	tt.Key(0, KeyEnter)
+	if open || len(got) != 1 || got[0] != 1 {
+		t.Fatalf("Enter on the focused Delete: open %v, chose %v", open, got)
+	}
+
+	// Between two buttons that are not, the default is the last of
+	// them, Keep, past Delete.
+	buttons = []AlertButton{{Label: "Cancel"}, {Label: "Delete", Destructive: true}, {Label: "Keep"}}
+	open, got = true, nil
+	tt.Frame()
+	tt.Frame()
+	if !tt.Focused("Keep") {
+		t.Fatal("the default is not Keep, the last button that is not destructive")
+	}
+	for _, b := range []struct {
+		label string
+		want  Color
+	}{{"Cancel", th.Text}, {"Delete", th.Danger}, {"Keep", th.AccentText}} {
+		if c := textColor(t, tt, b.label); !sameRGB(c, b.want) {
+			t.Errorf("%s in %v, want %v", b.label, c, b.want)
+		}
+	}
+	tt.Key(0, KeyEnter)
+	if open || len(got) != 1 || got[0] != 2 {
+		t.Fatalf("Enter with Keep the default: open %v, chose %v", open, got)
+	}
+
+	// With only destructive buttons, none is the default, and Enter
+	// clicks none: the alert holds the focus, without a ring, and Tab
+	// goes among the buttons alone.
+	buttons = []AlertButton{{Label: "Erase", Destructive: true}, {Label: "Erase All", Destructive: true}}
+	open, got = true, nil
+	tt.Frame()
+	tt.send(platform.SurfaceEvent{Kind: platform.AccessibilityOn})
+	panel := accessNode(t, tt.h.access, platform.RoleAlertDialog, "Delete Notes?")
+	if tt.h.access.Focus != panel.ID {
+		t.Fatal("the focus is not on the alert")
+	}
+	if st := tt.rt.states[tt.rt.focused]; st == nil || st.flags&flagOwnRing == 0 {
+		t.Error("the alert holding the focus shows a focus ring")
+	}
+	tt.Key(0, KeyEnter)
+	if !open || len(got) != 0 {
+		t.Fatalf("Enter with no default: open %v, chose %v", open, got)
+	}
+	for k := 0; k < 4; k++ {
+		tt.Key(0, KeyTab)
+		if tt.h.access.Focus == panel.ID {
+			t.Fatal("Tab stops on the alert")
+		}
+	}
+	tt.Key(0, KeyEscape)
+	if open || len(got) != 1 || got[0] != AlertDismissed {
+		t.Errorf("Escape: open %v, returned %v", open, got)
 	}
 }
 

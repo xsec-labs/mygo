@@ -6,6 +6,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
+	"slices"
 	"strings"
 	"testing"
 
@@ -30,6 +32,12 @@ func (pageService) Where(ctx context.Context) string {
 // view, its page loaded.
 func webViewWindow(t *testing.T, show *bool) (*Window, *WebView, *fake.Surface, *fake.WebView) {
 	t.Helper()
+	return webViewWindowOpts(t, show, WebViewOptions{})
+}
+
+// webViewWindowOpts is webViewWindow for a web view made with opts.
+func webViewWindowOpts(t *testing.T, show *bool, opts WebViewOptions) (*Window, *WebView, *fake.Surface, *fake.WebView) {
+	t.Helper()
 	var v *WebView
 	w, _, s := contentWindow(t, func(c *ui.Context) {
 		ui.Column(c).Fill().AlignItems(ui.Stretch).Children(func() {
@@ -39,7 +47,7 @@ func webViewWindow(t *testing.T, show *bool) (*Window, *WebView, *fake.Surface, 
 			}
 		})
 	})
-	v, err := w.NewWebView(WebViewOptions{})
+	v, err := w.NewWebView(opts)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,6 +99,104 @@ func TestWebViewTabFocus(t *testing.T) {
 	}
 	if views := s.WebViews(); len(views) != 2 || !views[1].Opts.TabFocusesLinks {
 		t.Error("Tab reaches every control by default")
+	}
+}
+
+// TestWebViewScrollToContainer passes ScrollToContainer to the backend,
+// off unless asked for.
+func TestWebViewScrollToContainer(t *testing.T) {
+	w, _, s := contentWindow(t, func(c *ui.Context) {})
+	for _, on := range []bool{true, false} {
+		if _, err := w.NewWebView(WebViewOptions{ScrollToContainer: on}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if views := s.WebViews(); len(views) != 2 || !views[0].Opts.ScrollToContainer || views[1].Opts.ScrollToContainer {
+		t.Error("ScrollToContainer did not reach the backend as asked")
+	}
+}
+
+// TestWebViewPictureInPicture passes PictureInPicture to a web view, whose
+// page moves its video into picture in picture.
+func TestWebViewPictureInPicture(t *testing.T) {
+	w, _, s := contentWindow(t, func(c *ui.Context) {})
+	v, err := w.NewWebView(WebViewOptions{Page: PageOptions{PictureInPicture: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if views := s.WebViews(); len(views) != 1 || !views[0].Opts.PictureInPicture {
+		t.Fatalf("web views %d: PictureInPicture not applied", len(views))
+	}
+	v.Page().TogglePictureInPicture()
+	if !v.Page().IsPictureInPictureActive() {
+		t.Error("TogglePictureInPicture did not reach the web view")
+	}
+}
+
+// TestPageGestures passes SwipeNavigation and PinchZoom to the backend for
+// a window's page and a web view's, both off unless asked for.
+func TestPageGestures(t *testing.T) {
+	gestures := PageOptions{SwipeNavigation: true, PinchZoom: true}
+	_, fw := testWindow(t, WindowOptions{})
+	if o := fw.Opts; o.SwipeNavigation || o.PinchZoom {
+		t.Errorf("a window's page swipes %v and pinches %v by default", o.SwipeNavigation, o.PinchZoom)
+	}
+	_, fw = testWindow(t, WindowOptions{Page: gestures})
+	if o := fw.Opts; !o.SwipeNavigation || !o.PinchZoom {
+		t.Errorf("a window's page asked to swipes %v and pinches %v", o.SwipeNavigation, o.PinchZoom)
+	}
+	_, fw = testWindow(t, WindowOptions{Page: PageOptions{PinchZoom: true}})
+	if o := fw.Opts; o.SwipeNavigation || !o.PinchZoom {
+		t.Errorf("a window's page asked to pinch swipes %v and pinches %v", o.SwipeNavigation, o.PinchZoom)
+	}
+
+	w, _, s := contentWindow(t, func(c *ui.Context) {})
+	if _, err := w.NewWebView(WebViewOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.NewWebView(WebViewOptions{Page: gestures}); err != nil {
+		t.Fatal(err)
+	}
+	views := s.WebViews()
+	if len(views) != 2 {
+		t.Fatalf("%d web views", len(views))
+	}
+	if o := views[0].Opts; o.SwipeNavigation || o.PinchZoom {
+		t.Errorf("a web view swipes %v and pinches %v by default", o.SwipeNavigation, o.PinchZoom)
+	}
+	if o := views[1].Opts; !o.SwipeNavigation || !o.PinchZoom {
+		t.Errorf("a web view asked to swipes %v and pinches %v", o.SwipeNavigation, o.PinchZoom)
+	}
+}
+
+// TestPageZoomControl passes ZoomControl to the backend for a window's
+// page and a web view's, off unless asked for.
+func TestPageZoomControl(t *testing.T) {
+	_, fw := testWindow(t, WindowOptions{})
+	if fw.Opts.ZoomControl {
+		t.Error("the user zooms a window's page by default")
+	}
+	_, fw = testWindow(t, WindowOptions{Page: PageOptions{ZoomControl: true}})
+	if !fw.Opts.ZoomControl {
+		t.Error("a window's page asked for ZoomControl, which the backend did not get")
+	}
+
+	w, _, s := contentWindow(t, func(c *ui.Context) {})
+	if _, err := w.NewWebView(WebViewOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.NewWebView(WebViewOptions{Page: PageOptions{ZoomControl: true}}); err != nil {
+		t.Fatal(err)
+	}
+	views := s.WebViews()
+	if len(views) != 2 {
+		t.Fatalf("%d web views", len(views))
+	}
+	if views[0].Opts.ZoomControl {
+		t.Error("the user zooms a web view by default")
+	}
+	if !views[1].Opts.ZoomControl {
+		t.Error("a web view asked for ZoomControl, which the backend did not get")
 	}
 }
 
@@ -152,6 +258,52 @@ func TestWebViewPlaced(t *testing.T) {
 	}
 }
 
+func TestWebViewLocalClosesOnUnmount(t *testing.T) {
+	var owner *Window
+	var view *WebView
+	var createErr error
+	mounted, hidden := true, false
+	w, _, s := contentWindow(t, func(c *ui.Context) {
+		if owner == nil || !mounted {
+			return
+		}
+		container := ui.Column(c).Fill().Hidden(hidden)
+		web := ui.Local(container, "web", func() *WebView {
+			view, createErr = owner.NewWebView(WebViewOptions{})
+			return view
+		})
+		container.Children(func() {
+			ui.WebView(c, *web).Grow(1)
+		})
+	})
+	draw := func(change func()) {
+		w.Update(change)
+		onMain(func() { s.Frame() })
+	}
+	draw(func() { owner = w })
+	if createErr != nil {
+		t.Fatal(createErr)
+	}
+	views := s.WebViews()
+	if len(views) != 1 || !views[0].Shown {
+		t.Fatalf("want a visible web view, got %d web views", len(views))
+	}
+	native := views[0]
+
+	draw(func() { hidden = true })
+	if native.Shown || native.IsClosed() || view.IsDestroyed() {
+		t.Fatal("a hidden web view should keep its page")
+	}
+	draw(func() { hidden = false })
+	if views := s.WebViews(); len(views) != 1 || views[0] != native || !native.Shown {
+		t.Fatal("showing the element again should reuse the web view")
+	}
+	draw(func() { mounted = false })
+	if !native.IsClosed() || !view.IsDestroyed() || len(s.WebViews()) != 0 {
+		t.Fatal("removing the element should close its local web view")
+	}
+}
+
 // The web view's page calls Go as a window's does, with its window and its
 // page as callers, and hears events emitted to its window.
 func TestWebViewPage(t *testing.T) {
@@ -189,6 +341,31 @@ func TestWebViewPage(t *testing.T) {
 	}
 	if got := v.Page().URL(); got != "https://example.com/" {
 		t.Errorf("URL %q", got)
+	}
+	fv.SetProcessID(31)
+	if got := v.Page().ProcessID(); got != 31 {
+		t.Errorf("ProcessID %d, want 31", got)
+	}
+	fv.SetGPUProcessID(32)
+	if got := v.Page().GPUProcessID(); got != 32 {
+		t.Errorf("GPUProcessID %d, want 32", got)
+	}
+	v.Page().SetAudioMuted(true)
+	if !fv.IsAudioMuted() || !v.Page().IsAudioMuted() {
+		t.Errorf("SetAudioMuted: the web view's %v, the page's %v", fv.IsAudioMuted(), v.Page().IsAudioMuted())
+	}
+	var audible []bool
+	v.Page().OnAudibleChanged(func(a bool) { audible = append(audible, a) })
+	onMain(func() { fv.SetAudible(true) })
+	if !v.Page().IsAudible() || !slices.Equal(audible, []bool{true}) {
+		t.Errorf("a web view playing: IsAudible %v, changes %v", v.Page().IsAudible(), audible)
+	}
+	var muted []CaptureState
+	v.Page().OnCaptureStateChanged(func(_ CaptureKind, s CaptureState) { muted = append(muted, s) })
+	onMain(func() { fv.SetCapture(platform.CaptureMicrophone, platform.CaptureActive) })
+	v.Page().SetCaptureState(CaptureMicrophone, CaptureMuted)
+	if got := v.Page().CaptureState(CaptureMicrophone); got != CaptureMuted || !slices.Equal(muted, []CaptureState{CaptureActive, CaptureMuted}) {
+		t.Errorf("a web view's microphone muted: CaptureState %d, changes %v", got, muted)
 	}
 }
 
@@ -384,5 +561,136 @@ func TestWebViewInertAloneIsPlaced(t *testing.T) {
 	frame()
 	if fv.Placement.Inert {
 		t.Errorf("the covered web view back in view is placed %+v: want not inert", fv.Placement)
+	}
+}
+
+// A rounded web view in a panel scaling as one surface, as a peek zooming
+// in: the backend gets the page's corners and the size it lays out at,
+// which the scale leaves as it is, and the page takes no press where its
+// corners cut it off.
+func TestWebViewRoundedScaled(t *testing.T) {
+	var v *WebView
+	scale := float32(1)
+	w, _, s := contentWindow(t, func(c *ui.Context) {
+		ui.Box(c).Fill().Children(func() {
+			ui.Box(c).Absolute().Left(30).Top(20).Size(240, 160).Scale(scale, scale).Children(func() {
+				if v != nil {
+					ui.WebView(c, v).Grow(1).Radius(20)
+				}
+			})
+		})
+	})
+	v, err := w.NewWebView(WebViewOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fv := s.WebViews()[0]
+	for _, k := range []float32{1, 0.9, 0.75, 0.6} {
+		scale = k
+		w.Invalidate()
+		onMain(func() {})
+		onMain(func() { s.Frame() })
+		p := fv.Placement
+		if !fv.Shown || p.Width != 240 || p.Height != 160 || p.Radii != [4]float64{20, 20, 20, 20} {
+			t.Fatalf("scaled %v: placed %+v: want the page 240 by 160, its corners 20", k, p)
+		}
+		if sx, sy := p.Scale(); math.Abs(sx-float64(k)) > 1e-3 || math.Abs(sy-float64(k)) > 1e-3 {
+			t.Errorf("scaled %v: the backend scales the page by %v, %v", k, sx, sy)
+		}
+		f := p.Frame
+		if s.WebViewAt(150, 100) != fv || s.WebViewAt(f.X+2, f.Y+2) != nil || s.WebViewAt(f.X+f.W-2, f.Y+f.H-2) != nil {
+			t.Errorf("scaled %v: the page takes the pointer outside its corners, or not inside them", k)
+		}
+		var pressed *fake.WebView
+		onMain(func() { pressed = s.Press(f.X+2, f.Y+f.H-2) })
+		if pressed != nil {
+			t.Errorf("scaled %v: a press in a corner cut off went to the page", k)
+		}
+	}
+}
+
+// TestWebViewUnhandledKeys passes the keys a web view's page leaves
+// unhandled to the native UI, as if the web view's element had the focus:
+// the shortcuts of the elements around it and of the window see them,
+// those of other elements do not, and a native text input that had the
+// focus types none of them.
+func TestWebViewUnhandledKeys(t *testing.T) {
+	var v *WebView
+	var got []string
+	name := "ab"
+	w, _, s := contentWindow(t, func(c *ui.Context) {
+		note := func(ok bool, what string) {
+			if ok {
+				got = append(got, what)
+			}
+		}
+		note(c.Shortcut(ui.Cmd, ui.KeyK), "window Cmd+K")
+		note(c.Shortcut(0, ui.KeyEscape), "window Escape")
+		ui.Row(c).Fill().AlignItems(ui.Stretch).Children(func() {
+			list := ui.Column(c).Width(100).Children(func() {
+				ui.TextInput(c, &name).Label("Name")
+			})
+			note(list.Shortcut(0, ui.KeyJ), "list J")
+			reader := ui.Column(c).Grow(1).AlignItems(ui.Stretch).Children(func() {
+				if v != nil {
+					ui.WebView(c, v).Grow(1)
+				}
+			})
+			note(reader.Shortcut(0, ui.KeyK), "reader K")
+		})
+	})
+	v, err := w.NewWebView(WebViewOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fv := s.WebViews()[0]
+	frame := func() {
+		w.Invalidate()
+		onMain(func() {})
+		onMain(func() { s.Frame() })
+	}
+	frame()
+	keys := func(press func()) []string {
+		t.Helper()
+		got = nil
+		onMain(press)
+		frame()
+		return got
+	}
+	if pressed := onMainValue(func() *fake.WebView { return s.Press(200, 100) }); pressed != fv {
+		t.Fatal("the press did not reach the page")
+	}
+	if g := keys(func() { fv.UnhandledKey(0, platform.KeyK) }); !slices.Equal(g, []string{"reader K"}) {
+		t.Errorf("K the page left: %q, want the shortcut of the element around the web view", g)
+	}
+	if g := keys(func() { fv.UnhandledKey(platform.Modifiers(ui.Cmd), platform.KeyK) }); !slices.Equal(g, []string{"window Cmd+K"}) {
+		t.Errorf("Cmd+K the page left: %q, want the window's shortcut", g)
+	}
+	if g := keys(func() { fv.UnhandledKey(0, platform.KeyJ) }); len(g) != 0 {
+		t.Errorf("J the page left: %q, want no shortcut of an element beside the web view", g)
+	}
+	if g := keys(func() { fv.UnhandledKey(0, platform.KeyTab) }); len(g) != 0 {
+		t.Errorf("Tab the page left: %q, want it the page's", g)
+	}
+
+	// The page took the keyboard without a press, as WebView.Focus gives
+	// it, while a native text input had the focus: the input takes none
+	// of the page's keys.
+	onMain(func() {
+		s.Press(50, 10)
+		s.Frame()
+	})
+	v.Focus()
+	if g := keys(func() { fv.UnhandledKey(0, platform.KeyBackspace) }); len(g) != 0 || name != "ab" {
+		t.Errorf("Backspace the page left: shortcuts %q, the native input holds %q", g, name)
+	}
+	if g := keys(func() { fv.UnhandledKey(0, platform.KeyEscape) }); !slices.Equal(g, []string{"window Escape"}) {
+		t.Errorf("Escape the page left: %q, want the window's shortcut", g)
+	}
+	// A web view the view no longer shows gives the content no key.
+	v.Destroy()
+	frame()
+	if g := keys(func() { fv.UnhandledKey(platform.Modifiers(ui.Cmd), platform.KeyK) }); len(g) != 0 {
+		t.Errorf("a key of a destroyed web view's page: %q", g)
 	}
 }

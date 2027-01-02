@@ -132,3 +132,65 @@ func TestBaselineColumn(t *testing.T) {
 	wantBox(t, "the first", a, Rect{190, 0, 50, 10})
 	wantBox(t, "the second", b, Rect{190, 10, 100, 10})
 }
+
+// An invisible child keeps its room and gives its box a baseline, as
+// CSS's visibility: hidden does, while a hidden one, as display: none,
+// gives none.
+func TestBaselineInvisible(t *testing.T) {
+	var price, sizer, shown *node
+	coreNewTester(func(c *context) {
+		coreRow(c).AlignItems(Baseline).Gap(4).Children(func() {
+			price = coreText(c, "$42").FontSize(40)
+			coreBox(c).Children(func() {
+				sizer = coreText(c, "88:88").FontSize(13).Invisible()
+				coreText(c, "12:34").FontSize(13).Absolute()
+			})
+			coreBox(c).Children(func() {
+				coreText(c, "gone").FontSize(30).Hidden(true)
+				shown = coreText(c, "here").FontSize(11)
+			})
+		})
+	}, 400, 300)
+	want := price.y + price.contentY() + price.tl.Lines[0].Baseline
+	for name, e := range map[string]*node{"invisible": sizer, "shown": shown} {
+		if b := e.y + e.contentY() + e.tl.Lines[0].Baseline; math.Abs(float64(b-want)) > 0.01 {
+			t.Errorf("the %s text's baseline is at %v, want %v", name, b, want)
+		}
+	}
+}
+
+// A check box or a radio button with a label lines up the label's
+// baseline, not the bottom of its box, and one without a label keeps the
+// bottom of its box.
+func TestBaselineCheckboxLabel(t *testing.T) {
+	for _, name := range []string{"check box", "radio button"} {
+		var checked bool
+		var choice int
+		var text, plain *node
+		tt := coreNewTester(func(c *context) {
+			coreRow(c).AlignItems(Baseline).Gap(6).Children(func() {
+				text = coreText(c, "M").FontSize(12)
+				if name == "check box" {
+					coreCheckbox(c, &checked, "Viewed").FontSize(12)
+					plain = coreCheckbox(c, &checked, "")
+				} else {
+					coreRadio(c, &choice, 1, "Viewed").FontSize(12)
+					plain = coreRadio(c, &choice, 2, "")
+				}
+			})
+		}, 300, 60)
+		tt.Frame()
+		m, _ := tt.Find("M")
+		v, ok := tt.Find("Viewed")
+		if !ok {
+			t.Fatalf("the %s's label is not found", name)
+		}
+		if math.Abs(float64(m.Y-v.Y)) > 0.01 {
+			t.Errorf("the %s's label is at %v, want %v, the text's", name, v.Y, m.Y)
+		}
+		mb := text.y + text.contentY() + text.tl.Lines[0].Baseline
+		if bottom := plain.y + plain.h; math.Abs(float64(bottom-mb)) > 0.01 {
+			t.Errorf("the %s without a label ends at %v, want the baseline %v", name, bottom, mb)
+		}
+	}
+}

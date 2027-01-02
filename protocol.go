@@ -3,6 +3,7 @@
 package mygo
 
 import (
+	"context"
 	"fmt"
 	"io/fs"
 	"log"
@@ -18,6 +19,7 @@ import (
 	"sync"
 
 	"github.com/egoist/mygo/internal/platform"
+	"github.com/egoist/mygo/internal/schemehost"
 )
 
 // ProtocolModule registers custom URL schemes served by Go.
@@ -43,7 +45,8 @@ var reservedSchemes = map[string]bool{
 // Pages served this way are loaded like regular web pages: they can use
 // fetch, ES modules and relative URLs. Schemes must be registered before
 // the windows that use them are created. Handlers run on their own
-// goroutines and responses are streamed to the page.
+// goroutines and responses are streamed to the page. CallerPage and
+// CallerWindow of the request's Context tell which page asks.
 //
 // The mygo scheme serves the app's frontend (see SetFrontend) unless it is
 // handled here.
@@ -145,7 +148,9 @@ func serveScheme(win *Window, h http.Handler, req *platform.SchemeRequest) {
 	if body == nil {
 		body = http.NoBody
 	}
-	r, err := http.NewRequestWithContext(req.Context, req.Method, req.URL, body)
+	// Handlers tell the page asking with CallerPage(r.Context()).
+	ctx := context.WithValue(context.WithValue(req.Context, callerKey{}, win.top()), pageKey{}, win.pg)
+	r, err := http.NewRequestWithContext(ctx, req.Method, req.URL, body)
 	if err != nil {
 		rw.WriteHeader(http.StatusBadRequest)
 		return
@@ -156,8 +161,18 @@ func serveScheme(win *Window, h http.Handler, req *platform.SchemeRequest) {
 	}
 	r.RequestURI = r.URL.RequestURI()
 	r.RemoteAddr = "mygo:" + strconv.Itoa(win.id)
-	if cl := r.Header.Get("Content-Length"); cl != "" {
+	// A server request's ContentLength 0 means no body, -1 an unknown
+	// length: http.NewRequest cannot see through a backend's ReadCloser,
+	// and WebKit leaves the header out for a fetch's body.
+	if b, ok := body.(interface{ Len() int }); ok {
+		r.ContentLength = int64(b.Len())
+		if r.ContentLength == 0 {
+			r.Body = http.NoBody
+		}
+	} else if cl := r.Header.Get("Content-Length"); cl != "" {
 		r.ContentLength, _ = strconv.ParseInt(cl, 10, 64)
+	} else if body != http.NoBody {
+		r.ContentLength = -1
 	}
 	if allowCORS(win, rw.header, r) {
 		rw.WriteHeader(http.StatusNoContent) // a preflight, answered here
@@ -196,37 +211,21 @@ func allowCORS(win *Window, header http.Header, r *http.Request) (preflight bool
 }
 
 // schemeHosts is set where the webview serves custom schemes at
-// http://<scheme>.localhost (WebView2). Elsewhere, such an origin is a
-// server on the loopback interface, not the app's.
+// http://[<host>.]<scheme>.localhost (WebView2). Elsewhere, such an origin
+// is a server on the loopback interface, not the app's.
 var schemeHosts = runtime.GOOS == "windows"
 
 // appOrigin maps the origin WebView2 gives pages of a custom scheme,
-// http://<scheme>.localhost, back to <scheme>://localhost, as the rest of
-// MyGo names it.
+// http://<scheme>.localhost or http://<host>.<scheme>.localhost, back to
+// <scheme>://localhost or <scheme>://<host>, as the rest of MyGo names it.
 func appOrigin(origin string) string {
 	if !schemeHosts {
 		return origin
 	}
-	u, err := url.Parse(origin)
-	if err != nil || u.Scheme != "http" || u.Port() != "" {
-		return origin
-	}
-	rest, ok := strings.CutSuffix(strings.ToLower(u.Hostname()), ".localhost")
-	if !ok {
-		return origin
-	}
-	// http://<scheme>.localhost is <scheme>://localhost, and
-	// http://<host>.<scheme>.localhost is <scheme>://<host>.
-	for _, scheme := range Protocol.schemes() {
-		if rest == scheme {
-			return scheme + "://localhost"
-		}
-		if host, found := strings.CutSuffix(rest, "."+scheme); found && host != "" {
-			return scheme + "://" + host
-		}
-	}
-	return origin
+	return schemehost.AppOrigin(origin, isAppScheme)
 }
+
+func isAppScheme(scheme string) bool { return scheme == frontendScheme || Protocol.IsHandled(scheme) }
 
 // schemeWriter is the http.ResponseWriter for custom scheme requests. Body
 // bytes are buffered and handed to the main thread in chunks, or written
@@ -430,17 +429,32 @@ func downloadScheme(h *windowHandler, rawURL string) {
 	finish := func(path string, err error) {
 		postMain(func() { h.DownloadFinished(rawURL, path, err) })
 	}
-	req, err := http.NewRequest(http.MethodGet, rawURL, nil)
+	// As serveScheme: handlers tell the page with CallerPage(r.Context()).
+	ctx := context.WithValue(context.WithValue(context.Background(), callerKey{}, h.w.top()), pageKey{}, h.w.pg)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil || handler == nil {
 		finish("", fmt.Errorf("mygo: cannot download %s", rawURL))
 		return
 	}
 	rw := &downloadWriter{h: h, url: rawURL, header: http.Header{}}
-	handler.ServeHTTP(rw, req)
+	func() {
+		// As serveScheme: a handler that panics fails its download, not
+		// the app, which a panic on this goroutine would end.
+		defer func() {
+			if r := recover(); r != nil {
+				log.Printf("mygo: panic serving %s: %v\n%s", rawURL, r, debug.Stack())
+				rw.wrote = true // what was not started does not start
+				if rw.err == nil {
+					rw.err = fmt.Errorf("mygo: downloading %s: panic: %v", rawURL, r)
+				}
+			}
+		}()
+		handler.ServeHTTP(rw, req)
+	}()
 	rw.WriteHeader(http.StatusOK) // nothing written
 	if rw.file == nil {
 		if rw.err != nil {
-			finish("", rw.err)
+			finish(rw.path, rw.err) // "" unless the file could not be made
 		}
 		return // canceled
 	}
@@ -454,6 +468,9 @@ func downloadScheme(h *windowHandler, rawURL string) {
 }
 
 // downloadWriter writes a response into the file OnWillDownload chose.
+// A scheme download is the app's own handler served into a file, so its
+// controls (DownloadControl) report what it wrote and hold its Write
+// while it is paused.
 type downloadWriter struct {
 	h      *windowHandler
 	url    string
@@ -462,6 +479,8 @@ type downloadWriter struct {
 	path   string
 	file   *os.File
 	err    error
+	// ctl is its controls' write, nil unless the app controls it.
+	ctl func(w *downloadWriter, n int) error
 }
 
 func (d *downloadWriter) Header() http.Header { return d.header }
@@ -484,7 +503,11 @@ func (d *downloadWriter) WriteHeader(status int) {
 			name = path.Base(u.Path)
 		}
 	}
-	d.path = onMainValue(func() string { return d.h.DownloadStarted(d.url, name) })
+	onMain(func() {
+		servingScheme = true // DownloadStarted resets it
+		d.path = d.h.DownloadStarted(d.url, name)
+		d.ctl, schemeControl = schemeControl, nil
+	})
 	if d.path == "" {
 		return
 	}
@@ -499,9 +522,43 @@ func (d *downloadWriter) Write(b []byte) (int, error) {
 	if d.file == nil || d.err != nil {
 		return len(b), nil // canceled: drain
 	}
+	if d.ctl != nil {
+		if d.err = d.ctl(d, len(b)); d.err != nil {
+			return len(b), nil
+		}
+	}
 	n, err := d.file.Write(b)
 	if err != nil {
 		d.err = err
 	}
 	return n, err
+}
+
+// write runs before each write of n bytes of a scheme download, on its
+// writer's goroutine: it holds the writer while the download is paused,
+// returns ErrDownloadCanceled once it was canceled, and reports the
+// progress every 64 KiB; the end reports the rest (ended).
+func (c *DownloadControl) write(w *downloadWriter, n int) error {
+	c.mu.Lock()
+	for c.paused && !c.stopped {
+		wake := c.wake
+		c.mu.Unlock()
+		<-wake
+		c.mu.Lock()
+	}
+	stopped := c.stopped
+	c.mu.Unlock()
+	if stopped {
+		return ErrDownloadCanceled
+	}
+	if c.written == 0 {
+		c.length, _ = strconv.ParseInt(w.header.Get("Content-Length"), 10, 64)
+	}
+	c.written += int64(n)
+	if c.written-c.reported >= 64<<10 {
+		c.reported = c.written
+		received, total := c.written, c.length
+		postMain(func() { downloadProgressed(w.h, w.url, w.path, received, total) })
+	}
+	return nil
 }

@@ -87,7 +87,12 @@ const (
 	// being its right or bottom edge; nothing outside Src shows.
 	OpImage
 	// OpPushClip clips the following ops to Rect with Radii, intersected
-	// with the clip in effect, until the matching OpPopClip.
+	// with the clip in effect, until the matching OpPopClip. Unless
+	// PaintSolid, the alpha of its Paint, a gradient of Color and Color2
+	// or of Stops as an OpFill's, masks what it clips too, as CSS's
+	// mask-image does; so does, with Image, the alpha of Image's Src
+	// drawn over Rect, as OpImage draws it: a coverage mask, as a path's
+	// (ClipShape.Masks).
 	OpPushClip
 	// OpPopClip restores the clip in effect before the matching OpPushClip.
 	OpPopClip
@@ -200,6 +205,12 @@ const (
 	// CSS's conic-gradient() is; PaintConicOklab mixes them in Oklab.
 	PaintConic
 	PaintConicOklab
+	// PaintRadial is a radial gradient of the op's Stops from (Gradient[0],
+	// Gradient[1]) at 0 to a circle of radius Gradient[2] around it at 1,
+	// mixed in sRGB, as CSS's radial-gradient() is; PaintRadialOklab mixes
+	// them in Oklab.
+	PaintRadial
+	PaintRadialOklab
 )
 
 // Stop is a color of a gradient with stops (Op.Stops), at a place along
@@ -216,7 +227,7 @@ type Stop struct {
 const MaxStops = 32
 
 // HasStops reports whether paint takes its colors from the op's Stops.
-func (p Paint) HasStops() bool { return p >= PaintLinearStops && p <= PaintConicOklab }
+func (p Paint) HasStops() bool { return p >= PaintLinearStops && p <= PaintRadialOklab }
 
 // Uniform returns the widths of a border as wide on every side.
 func Uniform(w float32) [4]float32 { return [4]float32{w, w, w, w} }
@@ -331,13 +342,19 @@ func SubpixelCoverage(a, c [3]float32, contrast, boost float32, g [4]float32) [3
 // Scene is a frame's display list.
 type Scene struct {
 	// Width and Height of the frame in device pixels; Scale is how many
-	// device pixels a DIP is (0 for 1).
+	// device pixels a DIP is (0 for 1). Zoom is how much of Scale the
+	// content's zoom makes (0 for 1): the screen's own scale is
+	// Scale/Zoom.
 	Width, Height int
-	Scale         float32
+	Scale, Zoom   float32
 	// Clear is the color the frame starts with.
-	Clear  Color
-	Ops    []Op
-	Glyphs []Glyph
+	Clear Color
+	// Background is the opaque color the content fills the window with,
+	// or transparent: what the window shows where no frame of its size
+	// shows yet, as while it grows. It draws nothing in the frame.
+	Background Color
+	Ops        []Op
+	Glyphs     []Glyph
 	// Stops holds the stops of gradients (Op.Stops).
 	Stops []Stop
 	// Effects holds the effects of OpEffect operations.
@@ -358,7 +375,9 @@ type Scene struct {
 	MaskAtlas, ColorAtlas *Atlas
 	// Canvases are the canvases (NewCanvas) drawn anew for this frame,
 	// which renderers draw before it, whether it shows them or not, while
-	// the atlases their glyphs point at hold them.
+	// the atlases their glyphs point at hold them: a renderer that draws
+	// one later, as one that has not its texture, needs its scene to keep
+	// them (Own).
 	Canvases []*Image
 	// Drawn, unless zero, is the part of a canvas's frame its content
 	// takes, from the top left corner, as an effect's layer made larger
@@ -452,7 +471,47 @@ type Image struct {
 	// frames stop drawing it, rather than once it is collected, which
 	// the little memory it takes of Go's heap may put off for minutes.
 	Transient bool
+	// Restore re-creates Pix when a renderer needs the pixels after an
+	// owner dropped them, to upload or to draw them again, and Dropped
+	// runs after a renderer uploaded them, to drop them again. Both are
+	// nil for images that keep their pixels.
+	Restore func() []byte
+	Dropped func()
+	// GPU, for an image something draws on the GPU (native.Texture),
+	// gives GPU renderers a texture of their own showing its pixels with
+	// no copy, which they make again as Version changes. A renderer it
+	// gives none, as the CPU renderer, draws the pixels Restore reads. An
+	// interface its owner implements, so that renderers link no code of
+	// it.
+	GPU GPUSource
+	// Surface, unless nil, is a frame of video that renderers sample where
+	// a decoder left it, rather than upload Pix (see Surface); Restore
+	// converts it for those that need Pix.
+	Surface *Surface
 }
+
+// GPUSource gives renderers a texture showing an image that something
+// draws on the GPU (Image.GPU).
+type GPUSource interface {
+	// GPUTexture returns a new texture of device, of the API api, that
+	// shows the image's pixels now, which the renderer owns, or 0 where it
+	// has none for api: the renderer then draws the image's pixels.
+	GPUTexture(api GPUAPI, device uintptr) uintptr
+}
+
+// GPUAPI names the API of a GPU renderer, for a GPUSource.
+type GPUAPI uint8
+
+const (
+	// Metal: device is an id<MTLDevice>, the texture an id<MTLTexture>.
+	Metal GPUAPI = iota + 1
+	// Direct3D11: device is an ID3D11Device*, the texture an
+	// ID3D11ShaderResourceView*.
+	Direct3D11
+	// OpenGL: device is 0, in the renderer's context; the texture is a
+	// texture name.
+	OpenGL
+)
 
 // NewCanvas returns a w×h image that renderers draw from a scene of its
 // own, cleared to transparent: render to texture.
@@ -485,19 +544,42 @@ func (m *Image) Version() uint64 { return m.version }
 // Changed records that Pix was modified.
 func (m *Image) Changed() { m.version++ }
 
+// Pixels returns the pixels a renderer uploads or draws, re-creating them
+// from Restore when an owner dropped them. The pixels stay then, until
+// the owner drops them again or a renderer's upload does (Uploaded).
+func (m *Image) Pixels() []byte {
+	if m.Pix == nil && m.Restore != nil {
+		m.Pix = m.Restore()
+	}
+	return m.Pix
+}
+
+// Uploaded tells that a renderer uploaded the pixels, which an owner may
+// drop again.
+func (m *Image) Uploaded() {
+	if m.Dropped != nil {
+		m.Dropped()
+	}
+}
+
 // Resize keeps the image's texture-cache identity while changing its size.
 // Renderers replace the backing texture on a size change, so an animated
 // clip does not leave a new texture in the cache on every frame.
+//
+// It reuses the pixels' memory where they fit, unless they take up less
+// than a quarter of it: an image that shrank much doesn't keep its
+// largest size, as a clip mask that turned would (#1407).
 func (m *Image) Resize(w, h int) {
 	m.W, m.H = w, h
+	n := 4 * w * h
 	switch {
 	case m.Scene != nil && m.Pix == nil:
 		// A canvas no renderer drew in memory: its pixels are made when
 		// one does.
-	case cap(m.Pix) >= 4*w*h:
-		m.Pix = m.Pix[:4*w*h]
+	case cap(m.Pix) >= n && n >= cap(m.Pix)/4:
+		m.Pix = m.Pix[:n]
 	default:
-		m.Pix = make([]byte, 4*w*h)
+		m.Pix = make([]byte, n)
 	}
 	m.Changed()
 }

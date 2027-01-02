@@ -50,6 +50,10 @@ It takes no click, key or text, also when it is a text input, and its
 `Tooltip` shows by the pointer and by the focus. What is inside it is the
 same (a `Disabled` element inside is not focusable); a later `Disabled`
 replaces it.
+`AccessDisabled(true)` only tells screen readers it is unavailable, while
+it keeps the focus and its look, for one they must still reach, as a
+submit button while the form is not valid: see
+[accessibility](accessibility.md#unavailable-still-reachable).
 In a [toolbar](toolbar.md), buttons take no face of their own until
 hovered. A default button that Enter presses wherever the focus is takes
 the key with a [shortcut](input.md#shortcuts):
@@ -61,7 +65,8 @@ if ui.PrimaryButton(c, "Sign in").Clicked() || c.Shortcut(0, ui.KeyEnter) {
 ```
 
 A focused button keeps Enter and Space for itself, so the shortcut fires
-only when the focus is elsewhere.
+only when the focus is elsewhere. A focused single-line text input takes
+Enter too: ask its `Submitted` as well, for Enter in a form's field.
 
 ## Style
 
