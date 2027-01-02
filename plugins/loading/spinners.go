@@ -4,7 +4,7 @@ import (
 	"math"
 	"time"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // The indicators follow loading.dev's, drawn in their SVG's viewBox or in

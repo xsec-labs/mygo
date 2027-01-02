@@ -5,7 +5,7 @@ package mygo
 import (
 	"testing"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // TestWebViewAvailable: the call reports what the backend says, so an app

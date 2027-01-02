@@ -111,7 +111,7 @@ func TestGetRetriesTransientFailures(t *testing.T) {
 
 // TestCachedDownloadsOnceForConcurrentProcesses has a second download of a
 // file start into the cache while a first one is under way, as `go test
-// ./...` runs plugins/terminal and plugins/terminal/internal/vt side by
+// ./...` runs plugins/terminalv0 and plugins/terminalv0/internal/vt side by
 // side and two apps may start at once: the second waits for the first and
 // takes the file it put there, instead of downloading it again and
 // renaming its copy onto the first's, which Windows refuses ("Access is

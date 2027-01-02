@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/plugins/loading"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // The gallery shows every indicator, named, and its options change them.

@@ -9,7 +9,7 @@ Go's syntax, and draws them on whichever GPU renderer draws the window
 the same pixels within rounding.
 
 ```go
-import "github.com/egoist/mygo/ui/shader"
+import "github.com/egoist/mygo/uiv0/shader"
 
 var waves = shader.MustCompile(`package main
 

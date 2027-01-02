@@ -14,8 +14,8 @@ Make a terminal, which starts its program, and show it in a window:
 ```go
 import (
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/plugins/terminal"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/plugins/terminalv0"
+	"github.com/egoist/mygo/uiv0"
 )
 
 func main() {

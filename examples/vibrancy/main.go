@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // material is a Vibrancy the sidebar offers: its constant in package mygo,

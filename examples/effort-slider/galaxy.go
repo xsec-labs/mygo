@@ -5,7 +5,7 @@ import (
 	"math"
 	"time"
 
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // Past Max, the slider goes Galaxy: the brain turns blue violet in a burst

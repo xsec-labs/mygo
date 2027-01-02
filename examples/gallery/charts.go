@@ -6,8 +6,8 @@ import (
 	"math/rand/v2"
 	"time"
 
-	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/chart"
+	"github.com/egoist/mygo/uiv0"
+	"github.com/egoist/mygo/uiv0/chart"
 )
 
 // galleryCharts is the state of the Charts page: the sales of the bar

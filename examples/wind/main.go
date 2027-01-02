@@ -24,7 +24,7 @@ import (
 	"math/rand/v2"
 
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 const windowW, windowH = 1100, 720

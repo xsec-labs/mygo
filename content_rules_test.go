@@ -9,7 +9,7 @@ import (
 
 	"github.com/egoist/mygo/internal/fake"
 	"github.com/egoist/mygo/internal/platform"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 const blockAds = `[{"trigger":{"url-filter":"ads"},"action":{"type":"block"}}]`

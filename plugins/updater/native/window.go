@@ -4,7 +4,7 @@ import (
 	"math"
 
 	"github.com/egoist/mygo/plugins/updater/internal/frontend"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // window is the update window of a session.

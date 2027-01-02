@@ -4,7 +4,7 @@ package e2e
 
 import (
 	"github.com/egoist/mygo"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 	"runtime"
 	"sync/atomic"
 	"testing"

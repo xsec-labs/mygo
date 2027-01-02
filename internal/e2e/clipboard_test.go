@@ -23,7 +23,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/internal/wait"
 	"github.com/egoist/mygo/transfer"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 const clipboardCustom transfer.Format = "application/vnd.mygo.clipboard-e2e"

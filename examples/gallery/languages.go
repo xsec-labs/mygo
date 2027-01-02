@@ -5,7 +5,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/i18n"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 
 	// MyGo's own strings in the languages of the gallery that MyGo is
 	// translated to; its others show them in English.

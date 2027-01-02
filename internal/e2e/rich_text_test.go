@@ -8,8 +8,8 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/transfer"
-	"github.com/egoist/mygo/ui"
-	"github.com/egoist/mygo/ui/richtext"
+	"github.com/egoist/mygo/uiv0"
+	"github.com/egoist/mygo/uiv0/richtext"
 )
 
 // TestRichTextEditor drives a rich text editor in a window through the

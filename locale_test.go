@@ -15,7 +15,7 @@ import (
 	"github.com/egoist/mygo/internal/bridge"
 	"github.com/egoist/mygo/internal/l10n"
 	"github.com/egoist/mygo/internal/platform"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 
 	// MyGo's own strings in the languages the tests show.
 	_ "github.com/egoist/mygo/locales/ja"

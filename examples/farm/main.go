@@ -24,7 +24,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/plugins/game"
 	"github.com/egoist/mygo/plugins/game/gamepad"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // stepTime is the world's fixed step, as game.View runs it: 60 a second,

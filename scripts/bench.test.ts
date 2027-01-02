@@ -17,7 +17,7 @@ skipping e2e tests; set MYGO_E2E=1 to run them in a desktop session
 ok  	github.com/egoist/mygo/internal/e2e	0.376s
 goos: darwin
 goarch: arm64
-pkg: github.com/egoist/mygo/ui
+pkg: github.com/egoist/mygo/uiv0
 cpu: Apple M5
 BenchmarkTextAreaType/1000-10        	    3018	   1258632 ns/op	  199799 B/op	     248 allocs/op
 BenchmarkTextAreaType/1000-10        	    3018	   1258000 ns/op	  199801 B/op	     250 allocs/op
@@ -39,19 +39,19 @@ describe("parse", () => {
   });
 
   test("names benchmarks without Benchmark and GOMAXPROCS, sub-benchmarks included", () => {
-    expect(results.ui?.["TextAreaType/1000"]).toEqual({ "ns/op": 1258000, "B/op": 199800, "allocs/op": 249 });
+    expect(results.uiv0?.["TextAreaType/1000"]).toEqual({ "ns/op": 1258000, "B/op": 199800, "allocs/op": 249 });
   });
 
   test("reads results printed after a benchmark's logs", () => {
-    expect(results.ui?.Logs).toEqual({ "ns/op": 0.5 });
+    expect(results.uiv0?.Logs).toEqual({ "ns/op": 0.5 });
   });
 
   test("keeps custom metrics", () => {
-    expect(results.ui?.Diff).toEqual({ "patch-bytes": 123, "file-bytes": 456 });
+    expect(results.uiv0?.Diff).toEqual({ "patch-bytes": 123, "file-bytes": 456 });
   });
 
   test("leaves out skipped benchmarks", () => {
-    expect(results.ui?.Output).toBeUndefined();
+    expect(results.uiv0?.Output).toBeUndefined();
   });
 });
 

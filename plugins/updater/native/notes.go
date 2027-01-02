@@ -5,7 +5,7 @@ import (
 	"unicode"
 
 	"github.com/egoist/mygo/plugins/updater/internal/markdown"
-	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/uiv0"
 )
 
 // notes builds release notes, in the manner of the page of package
