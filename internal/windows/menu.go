@@ -87,6 +87,7 @@ func (b *Backend) buildMenu(m *platform.Menu, bar bool, owner int, accels map[ac
 	}
 	pos := 0
 	var looks []*menuLook
+	var items []*platform.MenuItem // by position
 	look := func(l *menuLook) *menuLook {
 		defer func() { pos++ }()
 		if !drawn {
@@ -108,6 +109,7 @@ func (b *Backend) buildMenu(m *platform.Menu, bar bool, owner int, accels map[ac
 		if !it.Visible {
 			continue
 		}
+		items = append(items, it)
 		if it.Type == platform.MenuItemSeparator {
 			procAppendMenuW.Call(h, mfSeparator, 0, 0)
 			look(&menuLook{separator: true})
@@ -144,6 +146,9 @@ func (b *Backend) buildMenu(m *platform.Menu, bar bool, owner int, accels map[ac
 	}
 	if len(looks) > 0 {
 		looks[0].first, looks[len(looks)-1].last = true, true
+	}
+	if b.marks != nil && !bar {
+		b.marks.menu(h, m, items, looks, owner)
 	}
 	return h
 }
@@ -399,6 +404,9 @@ func (b *Backend) PopupMenu(m *platform.Menu, pw platform.Window, pos *platform.
 	defer b.menus.drop(id)
 	menu := b.buildMenu(m, false, id, nil)
 	defer procDestroyMenu.Call(menu)
+	if b.marks != nil {
+		defer b.marks.drop(id)
+	}
 
 	var pt point
 	if pos != nil && w != nil {
@@ -425,6 +433,9 @@ func (b *Backend) trackPopup(menu, owner uintptr, pt point, flags uintptr) uint1
 	// The owner must be in the foreground, or the menu does not close
 	// when the user clicks elsewhere.
 	procSetForegroundWindow.Call(owner)
+	if b.marks != nil {
+		defer b.marks.track(owner)()
+	}
 	// Windows creates the menu's window before WM_ENTERMENULOOP.
 	b.hookMenus(true)
 	defer b.hookMenus(false)

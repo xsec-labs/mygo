@@ -458,6 +458,20 @@ func TestChoosePopupItem(label string) bool {
 	return false
 }
 
+// TestPressMenuKey presses the key of a letter in the popup menus the main
+// thread shows, and reports whether one shows.
+func TestPressMenuKey(letter byte) bool {
+	popups := threadPopups()
+	if len(popups) == 0 {
+		return false
+	}
+	if letter >= 'a' && letter <= 'z' {
+		letter -= 'a' - 'A' // the virtual key
+	}
+	postMessage(popups[0], wmKeyDown, uintptr(letter), 0)
+	return true
+}
+
 const (
 	mnGetHMenu = 0x01E1
 	mfHilite   = 0x0080

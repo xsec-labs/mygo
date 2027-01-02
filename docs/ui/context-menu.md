@@ -44,8 +44,40 @@ notes it, for the change once the loop is done (see
 - `Shortcut(mods, key)` shows a key by it, as the shortcut that does the
   same. It only shows the key: handle it with `Shortcut` on the context or
   an element.
+- `Icon(svg)` shows an icon before the label, 16 DIPs square, in the color of
+  the menu's text. In a menu with icons, the items without one leave its room,
+  except disabled items of a label alone, which head the items below them.
+- `Letter(r)` has the item chosen by pressing that ASCII letter while its menu
+  is open, and shows it at the item's right. It works on a submenu's item too,
+  opening it. With `Shortcut` too, the shortcut shows and the letter still
+  works.
 - `Separator()` adds a line between groups of items, and
   `Submenu(label, build)` an item opening a submenu, which `build` fills.
+
+```go
+if m.Item("Rename").Icon(penIcon).Letter('R').Chosen() {
+	app.renaming = i
+}
+```
+
+A disabled item takes no letter, and of items sharing one the first enabled
+one does. While submenus are open, the letters are those of the innermost.
+Give no letter to an action that can't be undone.
+
+Icons and letters differ by platform:
+
+- **macOS** gives the item a key equivalent without modifiers, and an item
+  with a submenu none, so a submenu's letter neither shows nor works.
+- **Windows** draws the icon in the menus MyGo draws on Windows 11, and gives
+  Windows 10's own items a bitmap; an input method is off while the menu
+  shows, so that it takes no letter.
+- **Linux** draws the items of a menu with icons or letters itself, which also
+  show their shortcuts, as those of other Linux menus don't.
+- **Browsers** draw both in the menu of the page, which takes the letters
+  pressed while it shows.
+
+Menus of apps that give no item an icon or a letter stay as they were, and
+`mygo.Menu`, the application menu, window menus and trays have neither.
 
 ## Which element
 
@@ -69,4 +101,6 @@ message.Selectable().ContextMenu(func(m *ui.Menu) {
 
 The same menu opens below a button with `Element.Menu`: see
 [menu button](menu-button.md). In tests, `tt.RightClick` opens a context
-menu, which `tt.Menu` lists and `tt.ChooseMenuItem` chooses from.
+menu, which `tt.Menu` lists and `tt.ChooseMenuItem` chooses from;
+`tt.MenuItemMarks` tells an item's icon and letter, and `tt.PressMenuLetter`
+presses one.

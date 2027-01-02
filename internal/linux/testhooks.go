@@ -48,11 +48,21 @@ func findMenuItem(shell ptr, label string) ptr {
 	defer gListFree(list)
 	for node := list; node != 0; node = field[ptr](node, 8) {
 		item := field[ptr](node, 0)
-		if goStr(gtkMenuItemGetLabel(item)) == label {
+		if menuLabel(item) == label {
 			return item
 		}
 	}
 	return 0
+}
+
+// menuLabel returns the label of a menu item.
+func menuLabel(item ptr) string {
+	if theBackend.marks != nil {
+		if label := theBackend.marks.label(item); label != "" {
+			return label
+		}
+	}
+	return goStr(gtkMenuItemGetLabel(item))
 }
 
 func windowByHandle(handle uintptr) *window {
@@ -226,7 +236,7 @@ func TestPopups() [][]string {
 		labels := []string{}
 		list := gtkContainerGetChildren(m)
 		for node := list; node != 0; node = field[ptr](node, 8) {
-			label := goStr(gtkMenuItemGetLabel(field[ptr](node, 0)))
+			label := menuLabel(field[ptr](node, 0))
 			if label == "" {
 				label = "-"
 			}

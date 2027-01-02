@@ -68,6 +68,10 @@ type Backend struct {
 		progress float64
 		showing  bool // progress
 	}
+
+	// marks draws the icons and takes the letters of menu items, once an
+	// app gives one (platform.MenuMarker).
+	marks menuMarks
 }
 
 var theBackend *Backend
@@ -75,13 +79,15 @@ var theBackend *Backend
 // New creates the Linux backend. Libraries are loaded by Init so that
 // programs still start (and report a clear error) on machines without GTK.
 func New() *Backend {
-	return &Backend{
+	b := &Backend{
 		windows:   map[int]*window{},
 		byWebView: map[ptr]*window{},
 		webViews:  map[int]*window{},
 		schemes:   map[string]bool{},
 		trays:     map[int]*tray{},
 	}
+	platform.Marker = b
+	return b
 }
 
 func (b *Backend) Name() string { return "linux/webkitgtk" }

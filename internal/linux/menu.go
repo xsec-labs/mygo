@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"unicode"
@@ -195,18 +196,35 @@ func dropOwner(owner int) {
 
 // buildMenu fills a GtkMenuShell with items.
 func buildMenu(shell ptr, m *platform.Menu, accel ptr, owner, windowID int) {
-	for _, it := range m.Items {
-		gtkMenuShellAppend(shell, buildItem(it, accel, owner, windowID))
+	var marks menuMarks
+	column := false
+	if theBackend.marks != nil {
+		column = m.HasIcons()
+		if column || slices.ContainsFunc(m.Items, func(it *platform.MenuItem) bool { return it.Letter != 0 }) {
+			marks = theBackend.marks
+		}
+	}
+	widgets := make([]ptr, len(m.Items))
+	for i, it := range m.Items {
+		widgets[i] = buildItem(it, accel, owner, windowID, marks, column)
+		gtkMenuShellAppend(shell, widgets[i])
+	}
+	// The menus under one with marks take the keys too, which then reach
+	// no letter of their parent's.
+	if theBackend.marks != nil && windowID != 0 && accel == 0 {
+		theBackend.marks.menu(shell, m, widgets)
 	}
 }
 
-func buildItem(it *platform.MenuItem, accel ptr, owner, windowID int) ptr {
+func buildItem(it *platform.MenuItem, accel ptr, owner, windowID int, marks menuMarks, column bool) ptr {
 	var item ptr
 	check := false
-	switch it.Type {
-	case platform.MenuItemSeparator:
+	switch {
+	case it.Type == platform.MenuItemSeparator:
 		item = gtkSeparatorMenuItemNew()
-	case platform.MenuItemCheckbox, platform.MenuItemRadio:
+	case marks != nil:
+		item, check = marks.item(it, column)
+	case it.Type == platform.MenuItemCheckbox || it.Type == platform.MenuItemRadio:
 		item = gtkCheckMenuItemNewWithLabel(cs(it.Label))
 		gtkCheckMenuItemSetDrawAsRadio(item, it.Type == platform.MenuItemRadio)
 		check = true

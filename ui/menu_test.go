@@ -343,3 +343,71 @@ func TestMenuAndContextMenuOfOneElement(t *testing.T) {
 		t.Errorf("chose %q", chosen)
 	}
 }
+
+func TestContextMenuIconsAndLetters(t *testing.T) {
+	icon, err := ParseSVG([]byte(`<svg viewBox="0 0 24 24" fill="#f00"><rect width="12" height="24"/></svg>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var chosen []string
+	view := func(c *context) {
+		row := coreRow(c).Padding(8).Children(func() { coreText(c, "Report.pdf") })
+		row.ContextMenu(func(m *Menu) {
+			pick := func(it *MenuItem, name string) {
+				if it.Chosen() {
+					chosen = append(chosen, name)
+				}
+			}
+			m.Item("File")
+			pick(m.Item("Rename").Icon(icon).Letter('r'), "rename")
+			pick(m.Item("Lock").Letter('o').Disabled(true), "lock")
+			pick(m.Item("Open").Letter('O'), "open")
+			pick(m.Item("Other").Letter('5'), "other")
+			m.Submenu("More", func(m *Menu) {
+				pick(m.Item("Inner").Letter('n'), "inner")
+			}).Icon(icon).Letter('m')
+		})
+	}
+	tt := coreNewTester(view, 400, 300)
+	open := func() {
+		t.Helper()
+		if err := tt.RightClick("Report.pdf"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	open()
+	for label, want := range map[string]struct {
+		icon   bool
+		letter rune
+	}{"Rename": {true, 'R'}, "Lock": {false, 'O'}, "Open": {false, 'O'}, "Other": {false, 0}, "More": {true, 'M'}} {
+		icon, letter, err := tt.MenuItemMarks(label)
+		if err != nil || icon != want.icon || letter != want.letter {
+			t.Errorf("%s: icon %v, letter %q, %v; want %v, %q", label, icon, letter, err, want.icon, want.letter)
+		}
+	}
+	// The icon's coverage, whatever its color: the left half of the square.
+	mask := tt.h.menu.Items[1].Icon
+	row := mask.Mask[mask.W*(mask.H/2):]
+	if mask.Size != 16 || row[mask.W/4] != 255 || row[mask.W*3/4] != 0 {
+		t.Errorf("icon of %d DIPs, %d×%d: %d at a quarter, %d at three", mask.Size, mask.W, mask.H, row[mask.W/4], row[mask.W*3/4])
+	}
+	press := func(letters ...rune) {
+		t.Helper()
+		open()
+		for _, r := range letters {
+			if err := tt.PressMenuLetter(r); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	press('R')
+	press('o')      // Lock is disabled
+	press('m', 'N') // the submenu, then its item
+	if want := []string{"rename", "open", "inner"}; !slices.Equal(chosen, want) {
+		t.Errorf("chosen %q, want %q", chosen, want)
+	}
+	open()
+	if err := tt.PressMenuLetter('x'); err == nil || tt.Menu() == nil {
+		t.Errorf("a letter of no item chose one: %v", err)
+	}
+}

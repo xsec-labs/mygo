@@ -288,6 +288,15 @@ func rightClick(w *mygo.Window, x, y float64) bool {
 	return fake(func() bool { return linux.TestRightClickSurface(w.NativeHandle(), x, y) })
 }
 
+// pressMenuKey presses the key of a letter in the context menu shown.
+func pressMenuKey(key string) bool { return pressKeys(key) }
+
+// The letter of a submenu's item opens it.
+const lettersOpenSubmenus = true
+
+// GTK opens the submenu as it takes the key, before the next one.
+func submenuShown() bool { return true }
+
 // popupMenus returns the labels of the items of the context menus shown.
 func popupMenus() (menus [][]string, supported bool) {
 	mygo.RunOnMain(func() { menus = linux.TestPopups() })

@@ -115,6 +115,10 @@ type MenuItem struct {
 	// in the language the app shows for as long as the app gives the item
 	// no label of its own (relabelMenus).
 	roleLabel string
+	// icon and letter are those of an item of a context menu of native UI
+	// (ui.MenuItem.Icon and Letter).
+	icon   *platform.MenuIcon
+	letter rune
 }
 
 // Menu is a list of menu items used as application menu, window menu,
@@ -423,6 +427,8 @@ func (it *MenuItem) snapshotLocked() *platform.MenuItem {
 		Visible:     !it.Hidden,
 		Checked:     it.Checked,
 		ToolTip:     it.ToolTip,
+		Icon:        it.icon,
+		Letter:      it.letter,
 	}
 	switch it.Type {
 	case MenuItemSeparator:

@@ -765,6 +765,11 @@ type MenuItem struct {
 	Checked     bool
 	ToolTip     string
 	Submenu     *Menu
+	// Icon is drawn before the label, or nil.
+	Icon *MenuIcon
+	// Letter, an ASCII capital, chooses the item while its menu is open,
+	// and shows at its right where it has no Accelerator. 0 for none.
+	Letter rune
 }
 
 // FileFilter restricts the files shown in file dialogs.
