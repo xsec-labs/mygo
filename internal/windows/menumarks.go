@@ -13,9 +13,10 @@ import (
 // The icons of popup menus' items show in a column after that of checks, in
 // the items MyGo draws (menudraw.go), and as the items' bitmaps where
 // Windows draws them. A letter shows where a shortcut would, and a hook of
-// the menu's loop takes its key and drives the menu to the item with the
-// keys a keyboard presses: Windows' own mnemonics would take an item's
-// first letter for one too, and only choose an & in its label.
+// the menu's loop takes its key: Windows' own mnemonics would take an item's
+// first letter for one too, and only choose an & in its label. The letter of
+// an item ends the menus and chooses it, and that of a submenu drives the
+// menu to it with the keys a keyboard presses, which open it.
 
 const (
 	miimBitmap        = 0x0080
@@ -38,8 +39,9 @@ type menuMarks interface {
 	// menu marks the popup menu h of m, whose items by position are
 	// items, and their looks where MyGo draws them, else nil.
 	menu(h uintptr, m *platform.Menu, items []*platform.MenuItem, looks []*menuLook, owner int)
-	// track takes the keys of the menus shown until the returned func.
-	track(owner uintptr) (done func())
+	// track takes the keys of the menus shown until done, which returns
+	// the command a letter chose, or 0.
+	track(owner uintptr) (done func() uint16)
 	// opened and closed follow the menus shown.
 	opened(h uintptr)
 	closed(h uintptr)
@@ -66,6 +68,8 @@ type winMarks struct {
 	b     *Backend
 	menus map[uintptr]*markedMenu // by HMENU
 	shown []uintptr               // the innermost last
+	// chosen is the command of the item a letter chose.
+	chosen uint16
 	// callback is filter's, made once: callbacks are never freed.
 	callback, hook uintptr
 }
@@ -173,9 +177,9 @@ func drawMenuIcon(dc uintptr, box rect, icon *platform.MenuIcon, color uint32) {
 	procBitBlt.Call(dc, uintptr(box.Left), uintptr(y), uintptr(n), uintptr(n), img.dc, 0, 0, srcCopy|noMirrorBitmap)
 }
 
-func (k *winMarks) track(owner uintptr) func() {
+func (k *winMarks) track(owner uintptr) func() uint16 {
 	if k.hook != 0 {
-		return func() {}
+		return func() uint16 { return 0 }
 	}
 	k.hook, _, _ = procSetWindowsHookExW.Call(whMsgFilter, k.callback, 0, uintptr(currentThreadID()))
 	// An input method would take the letters to compose text, which a menu
@@ -185,12 +189,14 @@ func (k *winMarks) track(owner uintptr) func() {
 		focus = owner
 	}
 	ime, _, _ := procImmAssociateContext.Call(focus, 0)
-	return func() {
+	return func() uint16 {
 		procUnhookWindowsHookEx.Call(k.hook)
-		k.hook, k.shown = 0, nil
+		chosen := k.chosen
+		k.hook, k.shown, k.chosen = 0, nil, 0
 		if ime != 0 {
 			procImmAssociateContext.Call(focus, ime)
 		}
+		return chosen
 	}
 }
 
@@ -205,8 +211,8 @@ func (k *winMarks) filter(code, wp, lp uintptr) uintptr {
 	return r
 }
 
-// press takes a letter's key, and moves the innermost menu to the item of
-// the letter to choose it, which opens the submenu of one.
+// press takes a letter's key, and chooses the item of the letter in the
+// innermost menu, or opens its submenu.
 func (k *winMarks) press(m *msg) bool {
 	key := rune(m.WParam)
 	down := func(vk uintptr) bool {
@@ -227,6 +233,14 @@ func (k *winMarks) press(m *msg) bool {
 		return slices.ContainsFunc(mm.items, func(it *platform.MenuItem) bool { return it.Letter == key })
 	}
 	target, from := slices.Index(mm.items, it), -1
+	if it.Submenu == nil {
+		// Not with the menu's keys, which would go to the menu below
+		// while the pointer alone opened this one.
+		id, _, _ := procGetMenuItemID.Call(h, uintptr(target))
+		k.chosen = uint16(id)
+		procEndMenu.Call()
+		return true
+	}
 	for i := range mm.items {
 		if state, _, _ := procGetMenuState.Call(h, uintptr(i), mfByPosition); state&mfHilite != 0 {
 			from = i

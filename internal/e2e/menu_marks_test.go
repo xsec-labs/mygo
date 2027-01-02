@@ -88,6 +88,11 @@ func TestContextMenuIconsAndLetters(t *testing.T) {
 	open()
 	pressMenuKey("m")
 	eventually(t, "the submenu", submenuShown)
+	// The letters of the menu below do nothing meanwhile, also with nothing
+	// selected in the submenu: had this one chosen Rename, the next could
+	// not choose Inner.
+	deselectSubmenu()
+	pressMenuKey("r")
 	pressMenuKey("n")
 	closed("inner")
 }

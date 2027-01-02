@@ -320,6 +320,9 @@ func submenuShown() bool {
 	return len(menus) == 2
 }
 
+// The submenu's keys are its own here however it opened.
+func deselectSubmenu() {}
+
 func choosePopupItem(label string) (ok bool) {
 	mygo.RunOnMain(func() { ok = win.TestChoosePopupItem(label) })
 	return ok

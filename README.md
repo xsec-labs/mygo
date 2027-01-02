@@ -85,8 +85,9 @@ cannot do.
 them only in apps that use them. See [context menu](docs/ui/context-menu.md).
 
 *Limits.* Verified by tests and screenshots on Linux (WebKitGTK, X11) and in
-Chromium; Windows and macOS only by the GUI tests of CI, not on real devices,
-and not with an input method composing.
+Chromium. Windows was tried only under Wine, and macOS was only compiled: its
+test has not run. Nothing was tried on a real device or with an input method
+composing.
 
 ### Maintaining the fork
 

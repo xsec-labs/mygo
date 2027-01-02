@@ -298,6 +298,7 @@ func pressMenuKey(string) bool                       { return false }
 const lettersOpenSubmenus = false
 
 func submenuShown() bool { return false }
+func deselectSubmenu()   {}
 
 // pressEscape presses Escape in the key window, as the keyboard does.
 func pressEscape(*mygo.Window) bool {

@@ -248,6 +248,29 @@ func TestPopups() [][]string {
 	return menus
 }
 
+// TestDeselectSubmenu leaves the submenu shown with nothing selected, as
+// one that the pointer alone opens, and reports whether one shows. Its keys
+// then reach the menu below too.
+func TestDeselectSubmenu() bool {
+	var deselect func(shell ptr)
+	mustBind(libGTK, &deselect, "gtk_menu_shell_deselect")
+	g, ok := theBackend.marks.(*gtkMarks)
+	if !ok {
+		return false
+	}
+	for _, m := range theBackend.popups {
+		item := g.selectedItem(m)
+		if item == 0 {
+			continue
+		}
+		if sub := g.submenu(item); sub != 0 && gtkWidgetGetVisible(sub) {
+			deselect(sub)
+			return true
+		}
+	}
+	return false
+}
+
 // TestChoosePopupItem chooses the item labeled label of a context menu
 // being shown, and closes the menu, and reports whether it has one.
 func TestChoosePopupItem(label string) bool {

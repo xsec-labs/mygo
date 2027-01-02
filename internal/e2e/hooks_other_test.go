@@ -133,6 +133,7 @@ func pressMenuKey(string) bool                       { return false }
 const lettersOpenSubmenus = false
 
 func submenuShown() bool { return false }
+func deselectSubmenu()   {}
 
 // Input methods keep the keys typed while they compose from the content
 // themselves here (GTK's filtering, IMM32's VK_PROCESSKEY), which a

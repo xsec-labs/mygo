@@ -297,6 +297,10 @@ const lettersOpenSubmenus = true
 // GTK opens the submenu as it takes the key, before the next one.
 func submenuShown() bool { return true }
 
+// deselectSubmenu leaves the submenu shown with nothing selected, as one
+// that the pointer alone opens.
+func deselectSubmenu() { mygo.RunOnMain(func() { linux.TestDeselectSubmenu() }) }
+
 // popupMenus returns the labels of the items of the context menus shown.
 func popupMenus() (menus [][]string, supported bool) {
 	mygo.RunOnMain(func() { menus = linux.TestPopups() })
