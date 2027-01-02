@@ -73,12 +73,7 @@ type winMarks struct {
 func (k *winMarks) menu(h uintptr, m *platform.Menu, items []*platform.MenuItem, looks []*menuLook, owner int) {
 	mm := &markedMenu{m: m, items: items, owner: owner}
 	k.menus[h] = mm
-	icons, side := m.HasIcons(), 0
-	for _, it := range items {
-		if it.Icon != nil {
-			side = it.Icon.W
-		}
-	}
+	icons := m.HasIcons()
 	for pos, it := range items {
 		if it.Type == platform.MenuItemSeparator {
 			continue
@@ -87,10 +82,9 @@ func (k *winMarks) menu(h uintptr, m *platform.Menu, items []*platform.MenuItem,
 		if it.Letter != 0 && it.Accelerator == "" {
 			letter = string(it.Letter)
 		}
-		column := icons && !it.Heading()
 		if looks != nil {
 			l := looks[pos]
-			l.iconColumn, l.icon, l.drawIcon = column, it.Icon, drawMenuIcon
+			l.iconColumn, l.icon, l.drawIcon = icons && !it.Heading(), it.Icon, drawMenuIcon
 			if letter != "" {
 				l.accel = letter
 			}
@@ -102,12 +96,9 @@ func (k *winMarks) menu(h uintptr, m *platform.Menu, items []*platform.MenuItem,
 			mi.Mask |= miimString
 			mi.TypeData = u16(it.Label + "\t" + letter)
 		}
-		if column {
-			icon := it.Icon
-			if icon == nil {
-				icon = &platform.MenuIcon{W: side, H: side, Mask: make([]byte, side*side)}
-			}
-			if bmp := k.bitmap(icon, it.Enabled); bmp != 0 {
+		// Windows leaves the room of a bitmap on the items without one.
+		if it.Icon != nil {
+			if bmp := k.bitmap(it.Icon, it.Enabled); bmp != 0 {
 				mm.bitmaps = append(mm.bitmaps, bmp)
 				mi.Mask |= miimBitmap
 				mi.BmpItem = bmp
