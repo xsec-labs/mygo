@@ -84,10 +84,13 @@ cannot do.
 `MenuItemMarks` and `PressMenuLetter`; the platform backends draw and take
 them only in apps that use them. See [context menu](docs/ui/context-menu.md).
 
-*Limits.* Verified by tests and screenshots on Linux (WebKitGTK, X11) and in
-Chromium. Windows was tried only under Wine, and macOS was only compiled: its
-test has not run. Nothing was tried on a real device or with an input method
-composing.
+*Limits.* Verified by tests and screenshots on Linux (WebKitGTK, X11), in
+Chromium, on macOS 27.2.1 (arm64) and on Windows 11 (26100), with keys
+injected rather than typed. Windows 10's own items were tried on Windows 11
+(Wine shows their icons black). Not tried: a real Windows 10, a letter in a
+submenu opened with a real mouse on Windows, and an input method composing.
+On macOS, an open submenu does not keep the letters of the menus above it from
+choosing their items.
 
 ### Maintaining the fork
 

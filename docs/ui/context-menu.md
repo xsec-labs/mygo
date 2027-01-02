@@ -61,13 +61,17 @@ if m.Item("Rename").Icon(penIcon).Letter('R').Chosen() {
 ```
 
 A disabled item takes no letter, and of items sharing one the first enabled
-one does. While submenus are open, the letters are those of the innermost.
-Give no letter to an action that can't be undone.
+one does. While submenus are open, the letters are those of the innermost,
+except on macOS (below): give the items of a submenu other letters than
+those of the menus above it. Give no letter to an action that can't be
+undone.
 
 Icons and letters differ by platform:
 
 - **macOS** gives the item a key equivalent without modifiers, and an item
-  with a submenu none, so a submenu's letter neither shows nor works.
+  with a submenu none, so a submenu's letter neither shows nor works. While
+  a submenu is open, AppKit still takes the letters of the menus above it,
+  and chooses their item.
 - **Windows** draws the icon in the menus MyGo draws on Windows 11, and gives
   Windows 10's own items a bitmap; an input method is off while the menu
   shows, so that it takes no letter.
